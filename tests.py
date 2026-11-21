@@ -561,6 +561,23 @@ class TestVobject(unittest.TestCase):
         )
         self.assertRaises(ParseError, parseLine, ":")
 
+    def test_fold_one_line_counts_bytes(self):
+        """
+        A line under 75 characters but over 75 octets must still be folded
+        """
+        line = u"SUMMARY:" + u"\xe9" * 40  # 48 characters, 88 octets
+        buf = six.StringIO()
+        base.foldOneLine(buf, line)
+        folded = buf.getvalue()
+        if isinstance(folded, bytes):
+            folded = folded.decode("utf-8")
+
+        physical = folded.split(u"\r\n")[:-1]
+        self.assertEqual(len(physical), 2)
+        for part in physical:
+            self.assertTrue(len(part.encode("utf-8")) <= 75)
+        self.assertEqual(folded.replace(u"\r\n ", u""), line + u"\r\n")
+
 
 class TestGeneralFileParsing(unittest.TestCase):
     """

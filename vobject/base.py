@@ -1046,7 +1046,7 @@ def foldOneLine(outbuf, input, lineLength=75):
 
     TO-DO: This all seems odd. Is it still needed, especially in python3?
     """
-    if len(input) < lineLength:
+    if len(to_basestring(input)) < lineLength:
         # Optimize for unfolded line case
         try:
             outbuf.write(bytes(input, 'UTF-8'))
