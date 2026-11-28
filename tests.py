@@ -10,7 +10,9 @@ import six
 import sys
 import unittest
 import json
+import logging
 
+from dateutil import rrule as rrule_module
 from dateutil.tz import tzutc
 from dateutil.rrule import rrule, rruleset, WEEKLY, MONTHLY
 
@@ -1586,6 +1588,297 @@ class TestCompatibility(unittest.TestCase):
                 if line.startswith("GEO"):
                     self.assertEqual(line, "GEO:37.386013;-122.082932")
         return
+
+def _tzid_only_event(tzid, start):
+    return (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:test\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:test\r\n"
+        "DTSTAMP:20260101T000000Z\r\n"
+        "DTSTART;TZID={0}:{1}\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    ).format(tzid, start)
+
+
+def _multidate_event(line):
+    return (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:test\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:test\r\n"
+        "DTSTAMP:20260101T000000Z\r\n"
+        "DTSTART:20000101T090000Z\r\n"
+        "{0}\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    ).format(line)
+
+
+def _gettzinfo(component):
+    # TimezoneComponent.gettzinfo on a parsed VTIMEZONE (a plain Component);
+    # Python 2 needs the function behind the unbound method.
+    gettzinfo = icalendar.TimezoneComponent.gettzinfo
+    return getattr(gettzinfo, '__func__', gettzinfo)(component)
+
+
+def _stored_vtimezone_tzinfo(serialized):
+    """
+    Return the tzinfo of the serialized VTIMEZONE only.
+
+    Reading the whole calendar back could resolve the TZID through the
+    process-wide TZID registry instead of the stored VTIMEZONE.
+    """
+    start = serialized.index("BEGIN:VTIMEZONE")
+    end = serialized.index("END:VTIMEZONE") + len("END:VTIMEZONE")
+    return _gettzinfo(base.readOne(serialized[start:end]))
+
+
+# Israel 2024-2027: DST starts on the last Friday of March at 02:00 local
+# time. 2027-03-26 02:00 at +02:00 is 2027-03-26 00:00 UTC, the UNTIL below.
+until_east_of_utc = (
+    "BEGIN:VTIMEZONE\r\n"
+    "TZID:Test/UntilEast\r\n"
+    "BEGIN:STANDARD\r\n"
+    "DTSTART:20231027T020000\r\n"
+    "RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10\r\n"
+    "TZOFFSETFROM:+0300\r\n"
+    "TZOFFSETTO:+0200\r\n"
+    "END:STANDARD\r\n"
+    "BEGIN:DAYLIGHT\r\n"
+    "DTSTART:20240329T020000\r\n"
+    "RRULE:FREQ=YEARLY;BYDAY=-1FR;BYMONTH=3;UNTIL=20270326T000000Z\r\n"
+    "TZOFFSETFROM:+0200\r\n"
+    "TZOFFSETTO:+0300\r\n"
+    "END:DAYLIGHT\r\n"
+    "END:VTIMEZONE\r\n"
+)
+
+# US 1987-2006: DST ends on the last Sunday of October at 02:00 local time.
+# 2006-10-29 02:00 at -05:00 is 2006-10-29 07:00 UTC, the UNTIL below.
+until_west_of_utc = (
+    "BEGIN:VTIMEZONE\r\n"
+    "TZID:Test/UntilWest\r\n"
+    "BEGIN:STANDARD\r\n"
+    "DTSTART:19871025T020000\r\n"
+    "RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10;UNTIL=20061029T070000Z\r\n"
+    "TZOFFSETFROM:-0500\r\n"
+    "TZOFFSETTO:-0600\r\n"
+    "END:STANDARD\r\n"
+    "BEGIN:DAYLIGHT\r\n"
+    "DTSTART:19870405T020000\r\n"
+    "RRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH=4;UNTIL=20060402T080000Z\r\n"
+    "TZOFFSETFROM:-0600\r\n"
+    "TZOFFSETTO:-0500\r\n"
+    "END:DAYLIGHT\r\n"
+    "END:VTIMEZONE\r\n"
+)
+
+
+def _dateutil_accepts_rrule_parameters():
+    try:
+        rrule_module.rrulestr("RRULE;X-TEST=yes:FREQ=YEARLY;COUNT=1", dtstart=datetime.datetime(2000, 1, 1))
+    except ValueError:
+        return False
+    return True
+
+
+class _ListHandler(logging.Handler):
+    def __init__(self):
+        logging.Handler.__init__(self)
+        self.records = []
+
+    def emit(self, record):
+        self.records.append(record)
+
+
+class TestVtimezoneYears(unittest.TestCase):
+    """
+    Generated VTIMEZONE year ranges, and UTC UNTIL in observance RRULEs.
+
+    Backported from tests/test_vtimezone.py on master (#157).
+    """
+
+    def test_generated_vtimezone_covers_event_year(self):
+        cases = [
+            # before 2000: 1995 US rules, DST from April 2 to October 29
+            ("America/Chicago", "19950715T120000", -5),
+            # 2000-2006 rules also give -6 here; the extended range must not break it
+            ("America/Chicago", "19951030T120000", -6),
+            # southern hemisphere: daylight time already in effect on January 1
+            ("Australia/Sydney", "19900301T120000", 11),
+            ("Australia/Sydney", "19900601T120000", 10),
+            # inside the default range, unchanged
+            ("America/Chicago", "20260715T120000", -5),
+            ("America/Chicago", "20261201T120000", -6),
+            # Israel, last Friday of March: the 2027 onset ends a bounded rule
+            ("Asia/Jerusalem", "20270326T120000", 3),
+            # after 2030: rules are generated through the event's year
+            ("Asia/Jerusalem", "20310401T120000", 3),
+            # unchanged after 2030 where the last rule still holds
+            ("America/Chicago", "20350715T120000", -5),
+            # after 2037: the last rule stays open-ended, DST is not dropped
+            ("America/Chicago", "20500715T120000", -5),
+            ("America/Chicago", "20501201T120000", -6),
+        ]
+        for tzid, start, offset_hours in cases:
+            serialized = base.readOne(_tzid_only_event(tzid, start)).serialize()
+            tzinfo = _stored_vtimezone_tzinfo(serialized)
+            naive = datetime.datetime.strptime(start, "%Y%m%dT%H%M%S")
+            self.assertEqual(naive.replace(tzinfo=tzinfo).utcoffset(), datetime.timedelta(hours=offset_hours),
+                             (tzid, start))
+
+    def test_generated_vtimezone_default_range_output_unchanged(self):
+        """
+        Events inside 2001-2030 get the same VTIMEZONE as before.
+        """
+        serialized = base.readOne(_tzid_only_event("America/Chicago", "20260715T120000")).serialize()
+        default = icalendar.TimezoneComponent(tzinfo=icalendar.getTzid("America/Chicago")).serialize()
+        self.assertIn(default, serialized)
+
+    def test_vtimezone_years(self):
+        years = icalendar.vtimezoneYears
+        self.assertEqual(years([]), (2000, 2030))
+        self.assertEqual(years([2001, 2030]), (2000, 2030))
+        self.assertEqual(years([2000]), (1999, 2030))
+        self.assertEqual(years([1995, 2026]), (1994, 2030))
+        self.assertEqual(years([2035]), (2000, 2035))
+        self.assertEqual(years([2050]), (2000, 2037))
+        self.assertEqual(years([1]), (1900, 2030))
+
+    def test_datetime_years(self):
+        years = icalendar.datetimeYears
+        utc = icalendar.utc
+        self.assertEqual(years(datetime.datetime(1995, 7, 15, 12)), [1995])
+        self.assertFalse(years(datetime.date(1995, 7, 15)))
+        self.assertFalse(years("19950715T120000"))
+        self.assertEqual(years([datetime.datetime(1995, 1, 1), datetime.datetime(2050, 1, 1)]), [1995, 2050])
+        self.assertEqual(years([(datetime.datetime(1990, 1, 1, tzinfo=utc), datetime.timedelta(hours=1))]), [1990])
+        self.assertEqual(years([(datetime.datetime(2030, 12, 31, 23, tzinfo=utc),
+                                 datetime.datetime(2031, 1, 2, 1, tzinfo=utc))]), [2030, 2031])
+
+    def test_generated_vtimezone_covers_multidate_year(self):
+        """
+        A VTIMEZONE generated for an EXDATE or RDATE covers its datetimes' years.
+
+        On master this test sets timezone-aware values in code; on 0.9.x a
+        VTIMEZONE isn't generated for those (fixed on master by #165), so
+        this uses parsed TZID parameters instead.
+        """
+        cases = [
+            ("EXDATE;TZID=America/Chicago:19950715T120000", datetime.datetime(1995, 7, 15, 12), -5),
+            ("RDATE;VALUE=PERIOD;TZID=America/Chicago:19950715T120000/PT1H", datetime.datetime(1995, 7, 15, 12), -5),
+            ("RDATE;VALUE=PERIOD;TZID=Asia/Jerusalem:20301231T120000/20310401T120000",
+             datetime.datetime(2031, 4, 1, 12), 3),
+        ]
+        for line, check_local, offset_hours in cases:
+            serialized = base.readOne(_multidate_event(line)).serialize()
+            tzinfo = _stored_vtimezone_tzinfo(serialized)
+            self.assertEqual(check_local.replace(tzinfo=tzinfo).utcoffset(), datetime.timedelta(hours=offset_hours),
+                             line)
+
+    def test_vtimezone_utc_until_keeps_final_onset(self):
+        """
+        A UTC UNTIL equal to a rule's final onset keeps that onset (RFC 5545).
+        """
+        cases = [
+            # the final onset, exactly at UNTIL, is kept
+            (until_east_of_utc, datetime.datetime(2027, 3, 26, 12), 3),
+            (until_east_of_utc, datetime.datetime(2026, 3, 27, 12), 3),
+            (until_east_of_utc, datetime.datetime(2027, 3, 25, 12), 2),
+            (until_west_of_utc, datetime.datetime(2006, 10, 28, 12), -5),
+            (until_west_of_utc, datetime.datetime(2006, 10, 30, 12), -6),
+        ]
+        for vtimezone, local, offset_hours in cases:
+            tzinfo = _gettzinfo(base.readOne(vtimezone))
+            self.assertEqual(local.replace(tzinfo=tzinfo).utcoffset(), datetime.timedelta(hours=offset_hours),
+                             local)
+
+    def test_local_until(self):
+        cases = [
+            ("FREQ=YEARLY;UNTIL=20270326T000000Z", "+0200", "FREQ=YEARLY;UNTIL=20270326T020000"),
+            ("UNTIL=20270325T203000Z;FREQ=YEARLY", "+0530", "UNTIL=20270326T020000;FREQ=YEARLY"),
+            ("FREQ=YEARLY;until=20270326T000000z", "+013045", "FREQ=YEARLY;until=20270326T013045"),
+            # unchanged: west of UTC or zero offset, no UTC UNTIL, a DATE UNTIL,
+            # a local UNTIL, a bad offset, an overflow
+            ("FREQ=YEARLY;UNTIL=20061029T070000Z", "-0500", "FREQ=YEARLY;UNTIL=20061029T070000Z"),
+            ("FREQ=YEARLY;UNTIL=20061029T070000Z", "+0000", "FREQ=YEARLY;UNTIL=20061029T070000Z"),
+            ("FREQ=YEARLY;BYMONTH=3", "+0200", "FREQ=YEARLY;BYMONTH=3"),
+            ("FREQ=YEARLY;UNTIL=20270326", "+0200", "FREQ=YEARLY;UNTIL=20270326"),
+            ("FREQ=YEARLY;UNTIL=20270326T000000", "+0200", "FREQ=YEARLY;UNTIL=20270326T000000"),
+            ("FREQ=YEARLY;UNTIL=20270326T000000Z", "bad", "FREQ=YEARLY;UNTIL=20270326T000000Z"),
+            ("FREQ=YEARLY;UNTIL=99991231T235959Z", "+0100", "FREQ=YEARLY;UNTIL=99991231T235959Z"),
+        ]
+        for rule, offsetfrom, expected in cases:
+            self.assertEqual(icalendar.localUntil(rule, offsetfrom), expected, (rule, offsetfrom))
+
+    @unittest.skipIf(not _dateutil_accepts_rrule_parameters(),
+                     "this dateutil rejects any RRULE parameter, with or without the rewrite")
+    def test_vtimezone_rrule_parameter_is_kept(self):
+        """
+        An observance RRULE with a parameter still parses when UNTIL is rewritten.
+        """
+        vtimezone = until_east_of_utc.replace("RRULE:FREQ=YEARLY;BYDAY=-1FR",
+                                              "RRULE;X-TEST=yes:FREQ=YEARLY;BYDAY=-1FR")
+        component = base.readOne(vtimezone)
+        tzinfo = _gettzinfo(component)
+        self.assertEqual(datetime.datetime(2027, 3, 26, 12, tzinfo=tzinfo).utcoffset(), datetime.timedelta(hours=3))
+        self.assertEqual(component.daylight.rrule.params, {"X-TEST": ["yes"]})
+
+    def test_vtimezone_west_of_utc_local_until_unchanged(self):
+        """
+        West of UTC, an UNTIL written as local time with Z reads as before.
+        """
+        vtimezone = until_west_of_utc.replace("UNTIL=20061029T070000Z", "UNTIL=20061029T020000Z")
+        tzinfo = _gettzinfo(base.readOne(vtimezone))
+        self.assertEqual(datetime.datetime(2006, 10, 30, 12, tzinfo=tzinfo).utcoffset(), datetime.timedelta(hours=-6))
+
+    def test_generated_vtimezone_early_dates_serialize(self):
+        """
+        Early dates still serialize, with a VTIMEZONE for the TZID.
+        """
+        cases = [
+            # before the 1900 floor
+            ("America/Chicago", "00010601T120000"),
+            ("Europe/Berlin", "00020601T120000"),
+            # early history that breaks settzinfo's assumptions with pytz
+            ("America/Bahia", "19100715T120000"),
+            ("Asia/Kuala_Lumpur", "19330715T120000"),
+        ]
+        for tzid, start in cases:
+            serialized = base.readOne(_tzid_only_event(tzid, start)).serialize()
+            self.assertIn("TZID:" + tzid, serialized)
+
+    def test_generated_vtimezone_falls_back_to_default_range(self):
+        """
+        If settzinfo fails for the extended range, the default range is used and a warning is logged.
+        """
+        original = icalendar.TimezoneComponent.settzinfo
+
+        def settzinfo(self, tzinfo, start=2000, end=2030):
+            if (start, end) != (2000, 2030):
+                raise OverflowError("date value out of range")
+            return original(self, tzinfo, start, end)
+
+        handler = _ListHandler()
+        level = base.logger.level
+        base.logger.addHandler(handler)
+        base.logger.setLevel(logging.WARNING)
+        icalendar.TimezoneComponent.settzinfo = settzinfo
+        try:
+            serialized = base.readOne(_tzid_only_event("America/Chicago", "19950715T120000")).serialize()
+        finally:
+            icalendar.TimezoneComponent.settzinfo = original
+            base.logger.removeHandler(handler)
+            base.logger.setLevel(level)
+        default = icalendar.TimezoneComponent(tzinfo=icalendar.getTzid("America/Chicago")).serialize()
+        self.assertIn(default, serialized)
+        self.assertTrue(any("America/Chicago" in r.getMessage() and "1994-2030" in r.getMessage()
+                            for r in handler.records))
+
 
 if __name__ == '__main__':
     unittest.main()
