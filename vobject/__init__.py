@@ -88,5 +88,17 @@ def iCalendar():
     return newFromBehavior("vcalendar", "2.0")
 
 
-def vCard():
-    return newFromBehavior("vcard", "3.0")
+# vCard versions that vCard() can create.
+VCARD_VERSIONS = ("2.1", "3.0")
+
+
+def vCard(version="3.0"):
+    """
+    Return a new, empty vCard component.
+
+    version is the vCard version to create: "2.1" or "3.0".  The default,
+    "3.0", matches earlier releases.
+    """
+    if version not in VCARD_VERSIONS:
+        raise ValueError(f"Unsupported vCard version {version!r}; expected one of {', '.join(VCARD_VERSIONS)}")
+    return newFromBehavior("vcard", version)

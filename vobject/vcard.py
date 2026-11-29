@@ -200,6 +200,23 @@ class VCard3_0(VCardBehavior):
 registerBehavior(VCard3_0, default=True)
 
 
+class VCard2_1(VCard3_0):
+    """
+    vCard 2.1 behavior.
+
+    For now, this behaves exactly like vCard 3.0, so 2.1 cards are parsed
+    and serialized as they were before it existed.  Having a separate
+    behavior lets 2.1-specific handling (e.g. CHARSET and ENCODING
+    parameters) be added without affecting 3.0.
+    """
+
+    description = "vCard 2.1, defined in the versit Consortium specification"
+    versionString = "2.1"
+
+
+registerBehavior(VCard2_1)
+
+
 class FN(VCardTextBehavior):
     name = "FN"
     description = "Formatted name"

@@ -38,6 +38,17 @@ def test_radicale_1238_3():
         assert vo is not None
 
 
+def test_radicale_1238_3_is_vcard_2_1():
+    """
+    The vCard 2.1 cards get the 2.1 behavior.
+    """
+    cards = list(vobject.readComponents(radicale_1238_3, allowQP=True))
+    assert len(cards) == 354
+    for card in cards:
+        assert card.behavior is vobject.vcard.VCard2_1
+        assert card.version.value == "2.1"
+
+
 def test_radicale_1587():
     vobjs = vobject.readComponents(radicale_1587)
     for vo in vobjs:
