@@ -779,6 +779,97 @@ class TestVcards(unittest.TestCase):
         text = card.serialize()
         assert text is not None
 
+    @staticmethod
+    def _vcard(version, *lines):
+        return (u"BEGIN:VCARD\r\nVERSION:" + version + u"\r\nFN:x\r\nN:x;;;;\r\n"
+                + u"".join(line + u"\r\n" for line in lines) + u"END:VCARD\r\n")
+
+    @staticmethod
+    def _lines(card, name):
+        text = card.serialize()
+        if isinstance(text, bytes):  # Python 2
+            text = text.decode('utf-8')
+        return [line for line in text.split(u"\r\n") if line.startswith(name)]
+
+    def test_vcard_21_non_base64_encoding_is_text(self):
+        """
+        vCard 2.1's ENCODING=8BIT and 7BIT values are text, not base64.
+        """
+        for encoding in (u"8BIT", u"7BIT"):
+            card = base.readOne(self._vcard(u"2.1", u"NOTE;ENCODING=" + encoding + u":Caf\u00e9"))
+            self.assertEqual(card.note.value, u"Caf\u00e9")
+            self.assertEqual(self._lines(card, "NOTE"), [u"NOTE;ENCODING=" + encoding + u":Caf\u00e9"])
+
+    def test_vcard_21_base64_photo_round_trip(self):
+        """
+        A vCard 2.1 PHOTO;ENCODING=BASE64 decodes to bytes and serializes back.
+        """
+        card = base.readOne(self._vcard(u"2.1", u"PHOTO;JPEG;ENCODING=BASE64:/9j/4AAQSkZJRg=="))
+        self.assertEqual(card.photo.value, b"\xff\xd8\xff\xe0\x00\x10JFIF")
+        self.assertEqual(self._lines(card, "PHOTO"), ["PHOTO;JPEG;ENCODING=BASE64:/9j/4AAQSkZJRg=="])
+
+    def test_vcard_3_base64_photo_unchanged(self):
+        """
+        vCard 3.0 ENCODING=b, and Apple's singleton BASE64, serialize as before.
+        """
+        card = base.readOne(self._vcard(u"3.0", u"PHOTO;ENCODING=b;TYPE=JPEG:aGVsbG8="))
+        self.assertEqual(card.photo.value, b"hello")
+        self.assertEqual(self._lines(card, "PHOTO"), ["PHOTO;ENCODING=b;TYPE=JPEG:aGVsbG8="])
+        card = base.readOne(self._vcard(u"3.0", u"PHOTO;BASE64:aGVsbG8="))
+        self.assertEqual(self._lines(card, "PHOTO"), ["PHOTO;ENCODING=B:aGVsbG8="])
+
+    def test_vcard_base64_str_value_uses_utf_8(self):
+        """
+        A text value with ENCODING=b and no CHARSET is base64-encoded as UTF-8.
+        """
+        card = base.readOne(self._vcard(u"3.0"))
+        note = card.add('note')
+        note.value = u"Caf\u00e9"
+        note.encoding_param = u"b"
+        self.assertEqual(self._lines(card, "NOTE"), ["NOTE;ENCODING=b:Q2Fmw6k="])
+
+    def test_vcard_base64_str_value_uses_charset_ebcdic(self):
+        """
+        A text value with ENCODING=b is base64-encoded in its CHARSET, here
+        EBCDIC (IBM037), and the decoded bytes are in that charset.
+        """
+        card = base.readOne(self._vcard(u"2.1"))
+        note = card.add('note')
+        note.value = u"Caf\u00e9"
+        note.encoding_param = u"BASE64"
+        note.charset_param = u"IBM037"
+        self.assertEqual(self._lines(card, "NOTE"), ["NOTE;CHARSET=IBM037;ENCODING=BASE64:w4GGUQ=="])
+
+        parsed = base.readOne(card.serialize())
+        self.assertEqual(parsed.note.value, u"Caf\u00e9".encode("cp037"))
+        self.assertEqual(parsed.note.value.decode(parsed.note.charset_param), u"Caf\u00e9")
+
+    def test_vcard_aosp_photo_round_trip(self):
+        """
+        An Android 2.1 card with a photo serializes, and the photo survives.
+
+        From PR #48, with the photo cut down to its first 150 bytes.  Note
+        the ENCODING=BASE64;JPEG parameter order, folded base64, and the
+        blank line ending the base64 data.
+        """
+        raw = (
+            "BEGIN:VCARD\r\n"
+            "VERSION:2.1\r\n"
+            "N:;my former school;;;\r\n"
+            "FN:should be ok to share\r\n"
+            "TEL;HOME:+49123456789\r\n"
+            "PHOTO;ENCODING=BASE64;JPEG:/9j/4AAQSkZJRgABAQAAAQABAAD/4gIoSUNDX1BST0ZJTEUAAQEAAAIYAAAAAAIQAABtbnRyU\r\n"
+            " kdCIFhZWiAAAAAAAAAAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tY\r\n"
+            " AAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\r\n"
+            "\r\n"
+            "END:VCARD\r\n"
+        )
+        card = base.readOne(raw)
+        photo = card.photo.value
+        self.assertTrue(photo.startswith(b"\xff\xd8\xff\xe0"))
+        self.assertEqual(len(photo), 150)
+        self.assertEqual(base.readOne(card.serialize()).photo.value, photo)
+
 
 class TestIcalendar(unittest.TestCase):
     """
