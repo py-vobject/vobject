@@ -20,8 +20,15 @@ vobject 1.0.0 (unreleased)
     EXDATE properties and periods in EXDATE; use `validate=False` to write
     them anyway.  `readOne(..., validate=True)` rejects them when parsing.
 * The `vobject.vCard()` factory takes an optional `version` parameter,
-  chosing between "2.1" or "3.0" (the default) behaviour.  This is
+  choosing between "2.1" or "3.0" (the default) behaviour.  This is
   visible: `card.behavior` will now be `VCard3_0` or `VCard2_1`.
+* Fix vCard `ENCODING` handling.
+  * vCard 2.1 properties with `ENCODING=BASE64`, such as most 2.1
+    `PHOTO`s, can be serialized again instead of raising `TypeError`.
+  * `ENCODING=8BIT` and `ENCODING=7BIT` values are read as text, rather
+    than failing to decode as base64.
+  * A text value with `ENCODING=b` is base64-encoded using its `CHARSET`
+    (UTF-8 by default), instead of raising `LookupError`.
 
 vobject 0.9.10 released
 --

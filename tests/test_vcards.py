@@ -139,3 +139,102 @@ def test_parsed_vcard_behavior(version, behavior):
     card = vobject.readOne(f"BEGIN:VCARD\r\nVERSION:{version}\r\nFN:x\r\nN:x;;;;\r\nEND:VCARD\r\n")
     assert card.behavior is getattr(vobject.vcard, behavior)
     assert f"VERSION:{version}\r\n" in card.serialize()
+
+
+def _vcard(version, *lines):
+    return (
+        f"BEGIN:VCARD\r\nVERSION:{version}\r\nFN:x\r\nN:x;;;;\r\n"
+        + "".join(f"{line}\r\n" for line in lines)
+        + "END:VCARD\r\n"
+    )
+
+
+def _lines(card, name):
+    return [line for line in card.serialize().split("\r\n") if line.startswith(name)]
+
+
+@pytest.mark.parametrize("encoding", ["8BIT", "7BIT"])
+def test_2_1_non_base64_encoding_is_text(encoding):
+    """
+    vCard 2.1's ENCODING=8BIT and 7BIT values are text, not base64.
+    """
+    card = vobject.readOne(_vcard("2.1", f"NOTE;ENCODING={encoding}:Café"))
+    assert card.note.value == "Café"
+    assert _lines(card, "NOTE") == [f"NOTE;ENCODING={encoding}:Café"]
+
+
+def test_2_1_base64_photo_round_trip():
+    """
+    A vCard 2.1 PHOTO;ENCODING=BASE64 decodes to bytes and serializes back.
+    """
+    card = vobject.readOne(_vcard("2.1", "PHOTO;JPEG;ENCODING=BASE64:/9j/4AAQSkZJRg=="))
+    assert card.photo.value == b"\xff\xd8\xff\xe0\x00\x10JFIF"
+    assert _lines(card, "PHOTO") == ["PHOTO;JPEG;ENCODING=BASE64:/9j/4AAQSkZJRg=="]
+
+
+def test_3_0_base64_photo_unchanged():
+    """
+    vCard 3.0 ENCODING=b, and Apple's singleton BASE64, serialize as before.
+    """
+    card = vobject.readOne(_vcard("3.0", "PHOTO;ENCODING=b;TYPE=JPEG:aGVsbG8="))
+    assert card.photo.value == b"hello"
+    assert _lines(card, "PHOTO") == ["PHOTO;ENCODING=b;TYPE=JPEG:aGVsbG8="]
+    card = vobject.readOne(_vcard("3.0", "PHOTO;BASE64:aGVsbG8="))
+    assert _lines(card, "PHOTO") == ["PHOTO;ENCODING=B:aGVsbG8="]
+
+
+def test_base64_str_value_uses_utf_8():
+    """
+    A str value with ENCODING=b and no CHARSET is base64-encoded as UTF-8.
+    """
+    card = vobject.vCard()
+    card.add("fn").value = "x"
+    card.add("n").value = vobject.vcard.Name(family="x")
+    note = card.add("note")
+    note.value = "Café"
+    note.encoding_param = "b"
+    assert _lines(card, "NOTE") == ["NOTE;ENCODING=b:Q2Fmw6k="]
+
+
+def test_base64_str_value_uses_charset_ebcdic():
+    """
+    A str value with ENCODING=b is base64-encoded in its CHARSET, here
+    EBCDIC (IBM037), and the decoded bytes are in that charset.
+    """
+    card = vobject.readOne(_vcard("2.1"))
+    note = card.add("note")
+    note.value = "Café"
+    note.encoding_param = "BASE64"
+    note.charset_param = "IBM037"
+    assert _lines(card, "NOTE") == ["NOTE;CHARSET=IBM037;ENCODING=BASE64:w4GGUQ=="]
+
+    parsed = vobject.readOne(card.serialize())
+    assert parsed.note.value == "Café".encode("cp037")
+    assert parsed.note.value.decode(parsed.note.charset_param) == "Café"
+
+
+# A vCard 2.1 export from AOSP (Android) contacts, from PR #48, with the
+# photo cut down to its first 150 bytes.  Note the ENCODING=BASE64;JPEG
+# parameter order, folded base64, and the blank line ending the base64 data.
+aosp_photo = (
+    "BEGIN:VCARD\r\n"
+    "VERSION:2.1\r\n"
+    "N:;my former school;;;\r\n"
+    "FN:should be ok to share\r\n"
+    "TEL;HOME:+49123456789\r\n"
+    "PHOTO;ENCODING=BASE64;JPEG:/9j/4AAQSkZJRgABAQAAAQABAAD/4gIoSUNDX1BST0ZJTEUAAQEAAAIYAAAAAAIQAABtbnRyU\r\n"
+    " kdCIFhZWiAAAAAAAAAAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tY\r\n"
+    " AAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\r\n"
+    "\r\n"
+    "END:VCARD\r\n"
+)
+
+
+def test_aosp_photo_round_trip():
+    """
+    An Android 2.1 card with a photo serializes, and the photo survives.
+    """
+    card = vobject.readOne(aosp_photo)
+    photo = card.photo.value
+    assert photo.startswith(b"\xff\xd8\xff\xe0") and len(photo) == 150
+    assert vobject.readOne(card.serialize()).photo.value == photo
