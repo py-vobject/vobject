@@ -104,6 +104,17 @@ class Address:
 # ------------------------ Registered Behavior subclasses ----------------------
 
 
+def isBase64Encoding(encoding):
+    """
+    Return True if an ENCODING parameter value means base64.
+
+    vCard 3.0 uses ENCODING=b; vCard 2.1 uses ENCODING=BASE64.  Other
+    values, such as 2.1's 8BIT and 7BIT, aren't a transfer encoding of the
+    value text.
+    """
+    return isinstance(encoding, str) and encoding.upper() in ("B", "BASE64")
+
+
 class VCardTextBehavior(behavior.Behavior):
     """
     Provide backslash escape encoding/decoding for single valued properties.
@@ -130,7 +141,7 @@ class VCardTextBehavior(behavior.Behavior):
                 line.singletonparams.remove("BASE64")
                 line.encoding_param = cls.base64string
             encoding = getattr(line, "encoding_param", None)
-            if encoding:
+            if isBase64Encoding(encoding):
                 if isinstance(line.value, bytes):
                     line.value = codecs.decode(line.value, "base64")
                 else:
@@ -146,11 +157,11 @@ class VCardTextBehavior(behavior.Behavior):
         """
         if not line.encoded:
             encoding = getattr(line, "encoding_param", None)
-            if encoding and encoding.upper() == cls.base64string:
-                if isinstance(line.value, bytes):
-                    line.value = codecs.encode(line.value, "base64").decode("utf-8").replace("\n", "")
-                else:
-                    line.value = codecs.encode(line.value.encode(encoding), "base64").decode("utf-8")
+            if isBase64Encoding(encoding):
+                value = line.value
+                if not isinstance(value, bytes):
+                    value = value.encode(getattr(line, "charset_param", None) or "utf-8")
+                line.value = codecs.encode(value, "base64").decode("ascii").replace("\n", "")
             else:
                 line.value = backslashEscape(line.value)
             line.encoded = True

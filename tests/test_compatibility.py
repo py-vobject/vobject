@@ -49,6 +49,20 @@ def test_radicale_1238_3_is_vcard_2_1():
         assert card.version.value == "2.1"
 
 
+def test_radicale_1238_3_serialize():
+    """
+    The vCard 2.1 cards, many with PHOTO;ENCODING=BASE64, serialize, and
+    their photos survive a round trip.
+    """
+    for card in vobject.readComponents(radicale_1238_3, allowQP=True):
+        # ORG with an unescaped comma can't be serialized yet.
+        if hasattr(card, "org") and any(isinstance(v, list) for v in card.org.value):
+            continue
+        parsed = vobject.readOne(card.serialize(), allowQP=True)
+        if hasattr(card, "photo"):
+            assert parsed.photo.value == card.photo.value
+
+
 def test_radicale_1587():
     vobjs = vobject.readComponents(radicale_1587)
     for vo in vobjs:
