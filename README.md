@@ -45,14 +45,7 @@ To install with [pip](https://pypi.python.org/pypi/pip), run:
 pip install vobject
 ```
 
-
-Or download the package and run:
-
-```
-python setup.py install
-```
-
-VObject requires Python 2.7 or higher, along with the [dateutil](https://pypi.python.org/pypi/python-dateutil/) and [six](https://pypi.python.org/pypi/six) packages.
+VObject requires Python 2.7 or higher, along with the [dateutil](https://pypi.python.org/pypi/python-dateutil/), [pytz](https://github.com/stub42/pytz), and [six](https://pypi.python.org/pypi/six) packages.
 
 
 # Running tests
