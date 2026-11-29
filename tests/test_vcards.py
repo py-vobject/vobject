@@ -1,5 +1,7 @@
 import io
 
+import pytest
+
 import vobject
 
 vcard_with_groups = (
@@ -88,3 +90,52 @@ def test_vcard_3_parsing():
         new_card = vobject.base.readOne(card.serialize())
         assert new_card.org.value == card.org.value
         card = new_card
+
+
+def test_vcard_factory_default_version():
+    """
+    vCard() still creates a 3.0 card by default.
+    """
+    card = vobject.vCard()
+    assert card.behavior.versionString == "3.0"
+    card.add("fn").value = "Jane Doe"
+    card.add("n").value = vobject.vcard.Name(family="Doe", given="Jane")
+    assert "VERSION:3.0\r\n" in card.serialize()
+
+
+def test_vcard_factory_2_1():
+    """
+    vCard("2.1") creates a 2.1 card, written with VERSION:2.1.
+    """
+    card = vobject.vCard("2.1")
+    assert card.behavior is vobject.vcard.VCard2_1
+    card.add("fn").value = "Jane Doe"
+    card.add("n").value = vobject.vcard.Name(family="Doe", given="Jane")
+    assert "VERSION:2.1\r\n" in card.serialize()
+
+
+@pytest.mark.parametrize("version", ["4.0", "3", "2.0", "", None])
+def test_vcard_factory_unsupported_version(version):
+    """
+    vCard() rejects versions it can't create, rather than making a 3.0 card.
+    """
+    with pytest.raises(ValueError):
+        vobject.vCard(version)
+
+
+@pytest.mark.parametrize(
+    ("version", "behavior"),
+    [
+        ("2.1", "VCard2_1"),
+        ("3.0", "VCard3_0"),
+        # No 4.0 behavior yet: parsed as 3.0, as before.
+        ("4.0", "VCard3_0"),
+    ],
+)
+def test_parsed_vcard_behavior(version, behavior):
+    """
+    Parsing picks the vCard behavior from the VERSION line.
+    """
+    card = vobject.readOne(f"BEGIN:VCARD\r\nVERSION:{version}\r\nFN:x\r\nN:x;;;;\r\nEND:VCARD\r\n")
+    assert card.behavior is getattr(vobject.vcard, behavior)
+    assert f"VERSION:{version}\r\n" in card.serialize()

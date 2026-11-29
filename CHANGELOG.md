@@ -19,6 +19,9 @@ vobject 1.0.0 (unreleased)
   * `serialize()`, which validates by default, now rejects empty RDATE or
     EXDATE properties and periods in EXDATE; use `validate=False` to write
     them anyway.  `readOne(..., validate=True)` rejects them when parsing.
+* The `vobject.vCard()` factory takes an optional `version` parameter,
+  chosing between "2.1" or "3.0" (the default) behaviour.  This is
+  visible: `card.behavior` will now be `VCard3_0` or `VCard2_1`.
 
 vobject 0.9.10 released
 --
