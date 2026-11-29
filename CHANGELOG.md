@@ -20,8 +20,9 @@ vobject 1.0.0 (unreleased)
     EXDATE properties and periods in EXDATE; use `validate=False` to write
     them anyway.  `readOne(..., validate=True)` rejects them when parsing.
 
-vobject 0.9.10 (unreleased)
+vobject 0.9.10 released
 --
+29 November 2026
 
 To install, use `pip install vobject`.
 _dateutil_, _pytz_ and _six_ are required.
@@ -45,7 +46,7 @@ Python 2.7 or higher is required.
 * Fix `NameError` for `newFromBehavior` (#77).
 * Give `TimezoneComponent.prettyPrint()` the same default arguments as
   the base class (#67).
-* Improve the log message for an unknown timezone (#174).
+* Improve the log message for an unknown timezone (#118).
 * Packaging: fix an import error for `VERSION` in some source builds
   (#121), include the `*.vcf` test files in the sdist, and rename the
   license file so it's recognized (#127).
