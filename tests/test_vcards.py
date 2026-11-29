@@ -199,7 +199,7 @@ def test_base64_str_value_uses_utf_8():
 def test_base64_str_value_uses_charset_ebcdic():
     """
     A str value with ENCODING=b is base64-encoded in its CHARSET, here
-    EBCDIC (IBM037), and the decoded bytes are in that charset.
+    EBCDIC (IBM037), and is decoded back to text using that CHARSET.
     """
     card = vobject.readOne(_vcard("2.1"))
     note = card.add("note")
@@ -209,8 +209,107 @@ def test_base64_str_value_uses_charset_ebcdic():
     assert _lines(card, "NOTE") == ["NOTE;CHARSET=IBM037;ENCODING=BASE64:w4GGUQ=="]
 
     parsed = vobject.readOne(card.serialize())
-    assert parsed.note.value == "Café".encode("cp037")
-    assert parsed.note.value.decode(parsed.note.charset_param) == "Café"
+    assert parsed.note.value == "Café"
+
+
+@pytest.mark.parametrize(
+    "line,charset",
+    [
+        ("NOTE;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Caf=C3=A9", "UTF-8"),
+        ("NOTE;CHARSET=ISO-8859-1;ENCODING=QUOTED-PRINTABLE:Caf=E9", "ISO-8859-1"),
+        ("NOTE;CHARSET=SHIFT_JIS;ENCODING=QUOTED-PRINTABLE:=93=FA=96=7B", "SHIFT_JIS"),
+        ("NOTE;QUOTED-PRINTABLE:Caf=C3=A9", None),
+    ],
+)
+def test_2_1_quoted_printable_decoded_using_charset(line, charset):
+    """
+    Quoted-printable values are decoded using their CHARSET (UTF-8 by
+    default).  The ENCODING parameter is kept on the line, but the value is
+    written decoded, without it, as before.
+    """
+    card = vobject.readOne(_vcard("2.1", line))
+    assert card.note.value == ("日本" if charset == "SHIFT_JIS" else "Café")
+    assert "QUOTED-PRINTABLE" in card.note.params.get("ENCODING", []) + card.note.singletonparams
+    expected = f"NOTE;CHARSET={charset}:{card.note.value}" if charset else f"NOTE:{card.note.value}"
+    assert _lines(card, "NOTE") == [expected]
+
+
+def test_2_1_quoted_printable_unknown_property():
+    """
+    Properties without their own behavior are decoded too.
+    """
+    card = vobject.readOne(_vcard("2.1", "X-FOO;ENCODING=QUOTED-PRINTABLE:x=3Dy"))
+    assert card.x_foo.value == "x=y"
+    assert _lines(card, "X-FOO") == ["X-FOO:x=y"]
+
+
+@pytest.mark.parametrize(
+    "order", ["ENCODING=QUOTED-PRINTABLE;ENCODING=8BIT", "ENCODING=8BIT;ENCODING=QUOTED-PRINTABLE"]
+)
+def test_2_1_encoding_listed_twice(order):
+    """
+    With ENCODING listed twice, the one that changes the value is used,
+    instead of raising TypeError.
+    """
+    card = vobject.readOne(_vcard("2.1", f"NOTE;{order};CHARSET=UTF-8:Caf=C3=A9"))
+    assert card.note.value == "Café"
+    assert _lines(card, "NOTE") == ["NOTE;CHARSET=UTF-8;ENCODING=8BIT:Café"]
+
+
+def test_conflicting_encodings_left_undecoded(caplog):
+    """
+    Two different transfer encodings can't both apply: the value is left
+    as it is, with a warning.
+    """
+    card = vobject.readOne(_vcard("2.1", "NOTE;ENCODING=BASE64;ENCODING=QUOTED-PRINTABLE:abc=3D"))
+    assert card.note.value == "abc=3D"
+    assert "conflicting ENCODING" in caplog.text
+
+
+def test_quoted_printable_bad_charset_is_parse_error():
+    with pytest.raises(vobject.base.ParseError):
+        vobject.readOne(_vcard("2.1", "NOTE;CHARSET=X-NO-SUCH;ENCODING=QUOTED-PRINTABLE:Caf=E9"))
+    with pytest.raises(vobject.base.ParseError):
+        vobject.readOne(_vcard("2.1", "NOTE;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Caf=E9"))
+
+
+@pytest.mark.parametrize(
+    "version,line",
+    [("2.1", "NOTE;ENCODING=BASE64;CHARSET=UTF-8:Q2Fmw6k="), ("3.0", "NOTE;ENCODING=b;CHARSET=UTF-8:Q2Fmw6k=")],
+)
+def test_base64_text_with_charset_is_text(version, line):
+    """
+    A base64 text property with a CHARSET decodes to text, not bytes, and
+    is written back the same way.
+    """
+    card = vobject.readOne(_vcard(version, line))
+    assert card.note.value == "Café"
+    name, _, value = line.partition(":")
+    params = sorted(name.split(";")[1:], key=lambda p: p.split("=")[0])
+    assert _lines(card, "NOTE") == [";".join(["NOTE"] + params) + ":" + value]
+
+
+def test_base64_text_without_charset_stays_bytes():
+    card = vobject.readOne(_vcard("3.0", "NOTE;ENCODING=b:Q2Fmw6k="))
+    assert card.note.value == b"Caf\xc3\xa9"
+
+
+def test_base64_text_undecodable_stays_bytes(caplog):
+    card = vobject.readOne(_vcard("2.1", "NOTE;ENCODING=BASE64;CHARSET=UTF-8:/w=="))
+    assert card.note.value == b"\xff"
+    assert "Keeping NOTE as bytes" in caplog.text
+
+
+@pytest.mark.parametrize("name", ["PHOTO", "LOGO", "SOUND", "KEY"])
+def test_base64_binary_property_with_charset_stays_bytes(name):
+    card = vobject.readOne(_vcard("2.1", f"{name};ENCODING=BASE64;CHARSET=UTF-8:Q2Fmw6k="))
+    assert card.contents[name.lower()][0].value == b"Caf\xc3\xa9"
+    assert _lines(card, name) == [f"{name};CHARSET=UTF-8;ENCODING=BASE64:Q2Fmw6k="]
+
+
+def test_base64_missing_padding():
+    card = vobject.readOne(_vcard("2.1", "PHOTO;ENCODING=BASE64:aGVsbG8"))
+    assert card.photo.value == b"hello"
 
 
 # A vCard 2.1 export from AOSP (Android) contacts, from PR #48, with the

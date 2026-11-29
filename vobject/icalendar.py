@@ -1,7 +1,6 @@
 # pylint: disable=c0302
 """Definitions and behavior for iCalendar, also known as vCalendar 2.0"""
 
-import base64
 import copy
 import datetime
 import io
@@ -29,7 +28,7 @@ except ImportError:
 
     pytz = Pytz  # keeps quantifiedcode happy
 
-from . import behavior
+from . import behavior, encodings
 from .base import (
     Component,
     ContentLine,
@@ -717,9 +716,8 @@ class TextBehavior(behavior.Behavior):
         Remove backslash escaping from line.value.
         """
         if line.encoded:
-            encoding = getattr(line, "encoding_param", None)
-            if encoding and encoding.upper() == cls.base64string:
-                line.value = base64.b64decode(line.value)
+            if encodings.transferEncoding(line) == encodings.BASE64:
+                line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
             else:
                 line.value = stringToTextValues(line.value)[0]
             line.encoded = False
@@ -730,9 +728,9 @@ class TextBehavior(behavior.Behavior):
         Backslash escape line.value.
         """
         if not line.encoded:
-            encoding = getattr(line, "encoding_param", None)
-            if encoding and encoding.upper() == cls.base64string:
-                line.value = base64.b64encode(line.value.encode("utf-8")).decode("utf-8").replace("\n", "")
+            if encodings.transferEncoding(line) == encodings.BASE64:
+                value = line.value if isinstance(line.value, bytes) else line.value.encode("utf-8")
+                line.value = encodings.encodeTransfer(value, encodings.BASE64)
             else:
                 line.value = backslashEscape(line.value)
             line.encoded = True

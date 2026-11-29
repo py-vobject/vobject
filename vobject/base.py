@@ -1,11 +1,12 @@
 """vobject module for reading vCard and vCalendar files."""
 
-import codecs
 import copy
 import io
 import logging
 import re
 import sys
+
+from . import encodings
 
 # Removed python 2 compatibility code : flake8 fixes
 basestring = (str, bytes)
@@ -287,28 +288,6 @@ class ContentLine(VBase):
                 paramlist.extend(x[1:])
 
         list(map(updateTable, params))
-
-        qp = False
-        if "ENCODING" in self.params and "QUOTED-PRINTABLE" in self.params["ENCODING"]:
-            qp = True
-            self.params["ENCODING"].remove("QUOTED-PRINTABLE")
-            if len(self.params["ENCODING"]) == 0:
-                del self.params["ENCODING"]
-        if "QUOTED-PRINTABLE" in self.singletonparams:
-            qp = True
-            self.singletonparams.remove("QUOTED-PRINTABLE")
-        if qp:
-            if "ENCODING" in self.params:
-                self.value = codecs.decode(self.value.encode("utf-8"), "quoted-printable").decode(
-                    self.params["ENCODING"]
-                )
-            else:
-                if "CHARSET" in self.params:
-                    self.value = codecs.decode(self.value.encode("utf-8"), "quoted-printable").decode(
-                        self.params["CHARSET"][0]
-                    )
-                else:
-                    self.value = codecs.decode(self.value.encode("utf-8"), "quoted-printable").decode("utf-8")
 
     @classmethod
     def duplicate(cls, copyit):
@@ -1072,13 +1051,20 @@ def defaultSerialize(obj, buf, lineLength):
             s.write(obj.group + ".")
         s.write(str_(obj.name.upper()))
         for param in obj.singletonparams:
+            if not encodings.isWrittenEncoding(param):
+                continue
             try:
                 s.write(f";{param}")
             except (UnicodeDecodeError, UnicodeEncodeError):
                 s.write(f";{param.encode('utf-8')}")
         keys = sorted(obj.params.keys())
         for key in keys:
-            paramstr = ",".join(dquoteEscape(p) for p in obj.params[key])
+            values = obj.params[key]
+            if key == "ENCODING":
+                values = [v for v in values if encodings.isWrittenEncoding(v)]
+                if not values:
+                    continue
+            paramstr = ",".join(dquoteEscape(p) for p in values)
             try:
                 s.write(f";{key}={paramstr}")
             except (UnicodeDecodeError, UnicodeEncodeError):
@@ -1180,6 +1166,7 @@ def readComponents(
                 if vline.value.upper() == stack.topName():  # START matches END
                     if len(stack) == 1:
                         component = stack.pop()
+                        encodings.decodeQuotedPrintable(component)
                         if versionLine is not None:
                             component.setBehaviorFromVersionLine(versionLine)
                         else:
@@ -1202,7 +1189,9 @@ def readComponents(
                 logger.warning("Top level component was never named")
             elif stack.top().useBegin:
                 raise ParseError(f"Component {stack.topName()} was never closed", n)
-            yield stack.pop()
+            component = stack.pop()
+            encodings.decodeQuotedPrintable(component)
+            yield component
 
     except ParseError as e:
         e.inputs = streamOrString

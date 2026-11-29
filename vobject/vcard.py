@@ -1,10 +1,12 @@
 """Definitions and behavior for vCard 3.0"""
 
-import codecs
+import logging
 
-from . import behavior
+from . import behavior, encodings
 from .base import ContentLine, backslashEscape, basestring, registerBehavior, str_
 from .icalendar import stringToTextValues
+
+logger = logging.getLogger(__name__)
 
 # ------------------------ vCard structs ---------------------------------------
 
@@ -104,27 +106,20 @@ class Address:
 # ------------------------ Registered Behavior subclasses ----------------------
 
 
-def isBase64Encoding(encoding):
-    """
-    Return True if an ENCODING parameter value means base64.
-
-    vCard 3.0 uses ENCODING=b; vCard 2.1 uses ENCODING=BASE64.  Other
-    values, such as 2.1's 8BIT and 7BIT, aren't a transfer encoding of the
-    value text.
-    """
-    return isinstance(encoding, str) and encoding.upper() in ("B", "BASE64")
-
-
 class VCardTextBehavior(behavior.Behavior):
     """
     Provide backslash escape encoding/decoding for single valued properties.
 
-    TextBehavior also deals with base64 encoding if the ENCODING parameter is
-    explicitly set to BASE64.
+    VCardTextBehavior also deals with base64 values (``ENCODING=b``, or
+    2.1's ``ENCODING=BASE64``).  They decode to bytes, or to text when the
+    property declares a CHARSET and isn't a binary property.
+    Quoted-printable values have already been decoded when the card was
+    read.
     """
 
     allowGroup = True
     base64string = "B"
+    isBinary = False
 
     @classmethod
     def decode(cls, line):
@@ -140,12 +135,14 @@ class VCardTextBehavior(behavior.Behavior):
             if "BASE64" in line.singletonparams:
                 line.singletonparams.remove("BASE64")
                 line.encoding_param = cls.base64string
-            encoding = getattr(line, "encoding_param", None)
-            if isBase64Encoding(encoding):
-                if isinstance(line.value, bytes):
-                    line.value = codecs.decode(line.value, "base64")
-                else:
-                    line.value = codecs.decode(line.value.encode("utf-8"), "base64")
+            if encodings.transferEncoding(line) == encodings.BASE64:
+                line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
+                charset = getattr(line, "charset_param", None)
+                if charset and not cls.isBinary:
+                    try:
+                        line.value = line.value.decode(charset)
+                    except (LookupError, UnicodeDecodeError) as ex:
+                        logger.warning("Keeping %s as bytes: can't decode it as %s: %s", line.name, charset, ex)
             else:
                 line.value = stringToTextValues(line.value)[0]
             line.encoded = False
@@ -156,12 +153,11 @@ class VCardTextBehavior(behavior.Behavior):
         Backslash escape line.value.
         """
         if not line.encoded:
-            encoding = getattr(line, "encoding_param", None)
-            if isBase64Encoding(encoding):
+            if encodings.transferEncoding(line) == encodings.BASE64:
                 value = line.value
                 if not isinstance(value, bytes):
                     value = value.encode(getattr(line, "charset_param", None) or "utf-8")
-                line.value = codecs.encode(value, "base64").decode("ascii").replace("\n", "")
+                line.value = encodings.encodeTransfer(value, encodings.BASE64)
             else:
                 line.value = backslashEscape(line.value)
             line.encoded = True
@@ -192,6 +188,9 @@ class VCard3_0(VCardBehavior):
         "ADR": (0, None, None),
         "ORG": (0, None, None),
         "PHOTO": (0, None, None),
+        "LOGO": (0, None, None),
+        "SOUND": (0, None, None),
+        "KEY": (0, None, None),
         "CATEGORIES": (0, None, None),
         "GEO": (0, None, None),
     }
@@ -256,7 +255,36 @@ wacky_apple_photo_serialize = True
 REALLY_LARGE = 1e50
 
 
-class Photo(VCardTextBehavior):
+class VCardBinaryBehavior(VCardTextBehavior):
+    """
+    A property whose base64 value is binary data, so it stays bytes even
+    if the property has a CHARSET parameter.
+    """
+
+    isBinary = True
+
+
+class Logo(VCardBinaryBehavior):
+    name = "LOGO"
+    description = "Logo"
+
+
+class Sound(VCardBinaryBehavior):
+    name = "SOUND"
+    description = "Sound"
+
+
+class Key(VCardBinaryBehavior):
+    name = "KEY"
+    description = "Public key or certificate"
+
+
+registerBehavior(Logo)
+registerBehavior(Sound)
+registerBehavior(Key)
+
+
+class Photo(VCardBinaryBehavior):
     name = "Photo"
     description = "Photograph"
 
