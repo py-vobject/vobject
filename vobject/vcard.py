@@ -3,7 +3,7 @@
 import logging
 
 from . import behavior, encodings
-from .base import ContentLine, backslashEscape, basestring, registerBehavior, str_
+from .base import Component, ContentLine, ValidateError, backslashEscape, basestring, registerBehavior, str_
 from .icalendar import stringToTextValues
 
 logger = logging.getLogger(__name__)
@@ -124,17 +124,13 @@ class VCardTextBehavior(behavior.Behavior):
     @classmethod
     def decode(cls, line):
         """
-        Remove backslash escaping from line.valueDecode line, either to remove
-        backslash espacing, or to decode base64 encoding. The content line should
-        contain a ENCODING=b for base64 encoding, but Apple Addressbook seems to
-        export a singleton parameter of 'BASE64', which does not match the 3.0
-        vCard spec. If we encouter that, then we transform the parameter to
-        ENCODING=b
+        Decode line.value: base64-decode it, or remove backslash escaping.
+
+        Any base64 spelling is accepted, including Apple Address Book's bare
+        BASE64 parameter in 3.0 cards.  The parameter is left as it was
+        written; serialize() writes the version's own spelling.
         """
         if line.encoded:
-            if "BASE64" in line.singletonparams:
-                line.singletonparams.remove("BASE64")
-                line.encoding_param = cls.base64string
             if encodings.transferEncoding(line) == encodings.BASE64:
                 line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
                 charset = getattr(line, "charset_param", None)
@@ -178,6 +174,7 @@ class VCard3_0(VCardBehavior):
     versionString = "3.0"
     isComponent = True
     sortFirst = ("version", "prodid", "uid")
+    encodingRules = encodings.VCARD_3_0
     knownChildren = {
         "N": (0, 1, None),  # min, max, behaviorRegistry id
         "FN": (1, None, None),
@@ -206,6 +203,47 @@ class VCard3_0(VCardBehavior):
         if not hasattr(obj, "version"):
             obj.add(ContentLine("VERSION", [], cls.versionString))
 
+    @classmethod
+    def validate(cls, obj, raiseException=False, complainUnrecognized=False):
+        """
+        Also check each property's ENCODING against this version's rules.
+        """
+        if isinstance(obj, Component):
+            for line in obj.lines():
+                for _code, message, _fixable in cls.encodingRules.problems(line):
+                    if raiseException:
+                        raise ValidateError(message, line.lineNumber)
+                    return False
+        return super().validate(obj, raiseException, complainUnrecognized)
+
+    @classmethod
+    def apply_corrections(cls, obj):
+        """
+        Respell each property's ENCODING the way this version writes it.
+        """
+        saved = []
+        for line in obj.lines():
+            corrected = cls.encodingRules.corrected(line)
+            if corrected is None:
+                continue
+            values, singles = corrected
+            saved.append((line, line.params.get("ENCODING"), line.singletonparams))
+            if values is None:
+                line.params.pop("ENCODING", None)
+            else:
+                line.params["ENCODING"] = values
+            line.singletonparams = singles
+
+        def undo():
+            for line, values, singles in saved:
+                if values is None:
+                    line.params.pop("ENCODING", None)
+                else:
+                    line.params["ENCODING"] = values
+                line.singletonparams = singles
+
+        return undo
+
 
 registerBehavior(VCard3_0, default=True)
 
@@ -222,6 +260,7 @@ class VCard2_1(VCard3_0):
 
     description = "vCard 2.1, defined in the versit Consortium specification"
     versionString = "2.1"
+    encodingRules = encodings.VCARD_2_1
 
 
 registerBehavior(VCard2_1)

@@ -133,3 +133,118 @@ def encodeTransfer(data, encoding):
     if encoder is None:
         raise NotImplementedError(f"writing {encoding} values isn't supported yet")
     return encoder(data).decode("ascii")
+
+
+class EncodingRules:
+    """
+    Which ENCODING spellings a version allows, and what to write instead.
+
+    ``allowed`` and ``bare`` are the upper-cased values allowed as
+    ``ENCODING=X`` and as a bare parameter.  When correcting, a base64
+    spelling that isn't allowed is written as ``ENCODING=<base64>`` (with
+    ``always_respell_base64``, every base64 spelling is), and any other
+    known spelling that isn't allowed (quoted-printable, whose value is
+    already decoded, and the no-op ``8BIT`` and ``7BIT``) is left out.
+    ``name`` and ``spec`` are used in messages.
+    """
+
+    def __init__(self, name, spec, allowed, bare, base64, always_respell_base64):
+        self.name = name
+        self.spec = spec
+        self.allowed = frozenset(allowed)
+        self.bare = frozenset(bare)
+        self.base64 = base64
+        self.always_respell_base64 = always_respell_base64
+
+    def _advice(self, encoding):
+        if encoding == BASE64:
+            return f"use ENCODING={self.base64}"
+        if encoding == QUOTED_PRINTABLE:
+            return "write the value without a transfer encoding"
+        return "leave ENCODING out"
+
+    def problems(self, line):
+        """
+        Yield ``(code, message, fixable)`` for each ENCODING spelling on
+        ``line`` that this version doesn't allow.  ``fixable`` says whether
+        ``serialize(correct=True)`` writes a valid equivalent.
+        """
+        if len(encodingsNamed(line)) > 1:
+            yield ("encoding-conflict", f"{line.name} has conflicting ENCODING parameters", False)
+            return
+        for value in line.params.get("ENCODING", []):
+            upper = str(value).upper()
+            if upper in self.allowed:
+                continue
+            if upper not in TRANSFER_ENCODINGS:
+                yield ("encoding-unknown", f"{line.name} has an unknown ENCODING={value} ({self.spec})", False)
+                continue
+            advice = self._advice(TRANSFER_ENCODINGS[upper])
+            yield (
+                "encoding-not-allowed",
+                f"ENCODING={value} isn't allowed on {line.name} in {self.name}; {advice} ({self.spec})",
+                True,
+            )
+        for param in line.singletonparams:
+            upper = param.upper()
+            if upper in BARE_ENCODINGS and upper not in self.bare:
+                advice = self._advice(TRANSFER_ENCODINGS[upper])
+                yield (
+                    "bare-encoding-not-allowed",
+                    f"A bare {param} parameter isn't allowed on {line.name} in {self.name}; {advice} ({self.spec})",
+                    True,
+                )
+
+    def corrected(self, line):
+        """
+        Return ``(encoding_values, singletonparams)`` to write for ``line``
+        instead of its own, or None if it needs no change.
+
+        ``encoding_values`` is the new ``ENCODING`` list (None to leave the
+        parameter out); unknown values and conflicting encodings are left
+        alone.
+        """
+        if len(encodingsNamed(line)) > 1:
+            return None
+        values = list(line.params.get("ENCODING", []))
+        singles = list(line.singletonparams)
+
+        def kind(name):
+            return TRANSFER_ENCODINGS.get(str(name).upper(), "unknown")
+
+        def is_bare(param):
+            return param.upper() in BARE_ENCODINGS
+
+        if BASE64 in encodingsNamed(line):
+            spelled_ok = any(str(v).upper() in self.allowed and kind(v) == BASE64 for v in values) or any(
+                p.upper() in self.bare and kind(p) == BASE64 for p in singles if is_bare(p)
+            )
+            if self.always_respell_base64 or not spelled_ok:
+                values = [v for v in values if kind(v) != BASE64] + [self.base64]
+                singles = [p for p in singles if not (is_bare(p) and kind(p) == BASE64)]
+        # Drop the other known spellings this version doesn't allow.
+        values = [v for v in values if kind(v) in (BASE64, "unknown") or str(v).upper() in self.allowed]
+        singles = [p for p in singles if not is_bare(p) or kind(p) == BASE64 or p.upper() in self.bare]
+        new_values = values or None
+        if new_values == line.params.get("ENCODING") and singles == line.singletonparams:
+            return None
+        return new_values, singles
+
+
+VCARD_2_1 = EncodingRules(
+    name="vCard 2.1",
+    spec="vCard 2.1 §2.1.5",
+    allowed=("BASE64", QUOTED_PRINTABLE, "8BIT", "7BIT"),
+    bare=BARE_ENCODINGS,
+    base64="BASE64",
+    always_respell_base64=False,
+)
+
+VCARD_3_0 = EncodingRules(
+    name="vCard 3.0",
+    spec="RFC 2425 §5.8.3, RFC 2426 §2.4.1",
+    allowed=("B",),
+    bare=(),
+    base64="b",
+    always_respell_base64=True,
+)
