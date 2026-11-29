@@ -11,16 +11,17 @@ or (experimentally) hCalendar unicode strings.
 Requirements
 ------------
 
-Requires python 2.7 or later, dateutil 2.4.0 or later and six.
+Requires Python 2.7 or later, with dateutil, pytz, and six.
 
 Recent changes
 --------------
-    - Revert too-strict serialization of timestamp values - broke too many other
-       implementations
+See the release notes at
 
-For older changes, see
-   - http://py-vobject.github.io/#release-history or
-   - http://vobject.skyhouseconsulting.com/history.html
+- https://github.com/py-vobject/vobject/releases
+
+For older releases, see
+
+- http://py-vobject.github.io/#release-history
 """
 
 from setuptools import setup, find_packages
@@ -55,9 +56,10 @@ setup(name = "vobject",
       description = "A full-featured Python package for parsing and creating "
                     "iCalendar and vCard files",
       long_description = "\n".join(doclines[2:]),
+      long_description_content_type = "text/x-rst",
       keywords = ['vobject', 'icalendar', 'vcard', 'ics', 'vcs', 'hcalendar'],
       test_suite="tests",
-      classifiers =  """
+      classifiers = [c.strip() for c in """
       Development Status :: 5 - Production/Stable
       Environment :: Console
       Intended Audience :: Developers
@@ -67,5 +69,5 @@ setup(name = "vobject",
       Programming Language :: Python
       Programming Language :: Python :: 2.7
       Programming Language :: Python :: 3
-      Topic :: Text Processing""".strip().splitlines()
+      Topic :: Text Processing""".strip().splitlines()],
       )
