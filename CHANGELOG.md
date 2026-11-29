@@ -29,6 +29,17 @@ vobject 1.0.0 (unreleased)
     than failing to decode as base64.
   * A text value with `ENCODING=b` is base64-encoded using its `CHARSET`
     (UTF-8 by default), instead of raising `LookupError`.
+  * A base64 text property with a `CHARSET`, such as
+    `NOTE;ENCODING=BASE64;CHARSET=UTF-8`, is decoded to `str` instead of
+    `bytes`.  Without a `CHARSET`, and for `PHOTO`, `LOGO`, `SOUND` and
+    `KEY`, the value is still `bytes`.
+  * `ENCODING` listed twice, such as `QUOTED-PRINTABLE` and `8BIT`, no
+    longer raises `TypeError`.
+  * Quoted-printable values are now decoded when `readComponents()` or
+    `readOne()` reads the component, not by `ContentLine` itself, and the
+    `ENCODING=QUOTED-PRINTABLE` parameter is kept on the line.  Values are
+    still written decoded, without that parameter.  A value that can't be
+    decoded with its `CHARSET` raises `ParseError`.
 
 vobject 0.9.10 released
 --
