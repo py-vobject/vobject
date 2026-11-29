@@ -174,13 +174,14 @@ def test_2_1_base64_photo_round_trip():
 
 def test_3_0_base64_photo_unchanged():
     """
-    vCard 3.0 ENCODING=b, and Apple's singleton BASE64, serialize as before.
+    vCard 3.0 ENCODING=b serializes as before; Apple's bare BASE64 is
+    written as ENCODING=b.
     """
     card = vobject.readOne(_vcard("3.0", "PHOTO;ENCODING=b;TYPE=JPEG:aGVsbG8="))
     assert card.photo.value == b"hello"
     assert _lines(card, "PHOTO") == ["PHOTO;ENCODING=b;TYPE=JPEG:aGVsbG8="]
     card = vobject.readOne(_vcard("3.0", "PHOTO;BASE64:aGVsbG8="))
-    assert _lines(card, "PHOTO") == ["PHOTO;ENCODING=B:aGVsbG8="]
+    assert _lines(card, "PHOTO") == ["PHOTO;ENCODING=b:aGVsbG8="]
 
 
 def test_base64_str_value_uses_utf_8():

@@ -100,6 +100,17 @@ class Behavior:
             raise base.VObjectError(f"{obj} is not a Component or Contentline")
 
     @classmethod
+    def apply_corrections(cls, obj):
+        """
+        Correct obj before serializing it with ``correct=True``.
+
+        Change what has a valid equivalent in this behavior's spec, such as
+        a parameter spelling, and return a function that undoes the changes,
+        so serializing doesn't change obj.  The default changes nothing.
+        """
+        return lambda: None
+
+    @classmethod
     def lineValidate(cls, line, raiseException, complainUnrecognized):
         """Examine a line's parameters and values, return True if valid."""
         return True

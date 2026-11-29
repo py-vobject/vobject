@@ -207,11 +207,17 @@ class VBase:
     def transformChildrenFromNative(self, clearBehavior=True):
         """Recursively transform native children to vanilla representations."""
 
-    def serialize(self, buf=None, lineLength=75, validate=True, behavior=None, *args, **kwargs):
+    def serialize(self, buf=None, lineLength=75, validate=True, behavior=None, *args, correct=True, **kwargs):
         """
         Serialize to buf if it exists, otherwise return a string.
 
         Use self.behavior.serialize if behavior exists.
+
+        With correct (the default), first correct what has a valid
+        equivalent in the behavior's spec, such as a vCard ENCODING
+        spelling; this is undone afterwards, so self isn't changed, and
+        validate checks the corrected result.  With correct=False, write
+        what's there.
         """
         if not behavior:
             behavior = self.behavior
@@ -219,7 +225,12 @@ class VBase:
         if behavior:
             if DEBUG:
                 logger.debug("serializing %s with behavior %s", self.name, self.behavior)
-            return behavior.serialize(self, buf, lineLength, validate, *args, **kwargs)
+            undo = behavior.apply_corrections(self) if correct else None
+            try:
+                return behavior.serialize(self, buf, lineLength, validate, *args, **kwargs)
+            finally:
+                if undo is not None:
+                    undo()
         else:
             if DEBUG:
                 logger.debug("serializing %s without behavior", self.name)

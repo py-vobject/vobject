@@ -40,6 +40,22 @@ vobject 1.0.0 (unreleased)
     `ENCODING=QUOTED-PRINTABLE` parameter is kept on the line.  Values are
     still written decoded, without that parameter.  A value that can't be
     decoded with its `CHARSET` raises `ParseError`.
+* vCard `ENCODING` parameters are checked and written per version.
+  * `serialize()` writes each version's own spelling: in 3.0,
+    `ENCODING=B`, `ENCODING=BASE64` and Apple's bare `BASE64` are written
+    as `ENCODING=b` (Apple's was written as `ENCODING=B`), and `8BIT`,
+    `7BIT` and quoted-printable are left out; in 2.1, `ENCODING=b` is
+    written as `ENCODING=BASE64`, and a bare `BASE64` is kept instead of
+    being rewritten to `ENCODING=B`.  The card itself isn't changed.
+  * The new `serialize(correct=False)` writes the parameters as they are
+    on the lines instead.
+  * Parsed lines keep Apple's bare `BASE64` parameter as it was written,
+    instead of having it replaced by `ENCODING=B`.
+  * `validate()`, and so `readOne(..., validate=True)` and
+    `serialize(correct=False)`, rejects an `ENCODING` the version doesn't
+    allow, such as `ENCODING=BASE64` in a 3.0 card.  The default
+    `serialize()` checks the corrected card, so such cards still
+    serialize.
 
 vobject 0.9.10 released
 --
