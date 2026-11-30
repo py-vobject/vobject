@@ -889,6 +889,34 @@ class TestVcards(unittest.TestCase):
         self.assertEqual(len(photo), 150)
         self.assertEqual(base.readOne(card.serialize()).photo.value, photo)
 
+    def test_unescaped_commas_in_single_value(self):
+        """
+        An unescaped comma in a single-valued text property is part of the
+        value: 2.1 doesn't escape commas, and some 3.0 producers don't either.
+        """
+        cases = [
+            (u"NOTE:Hi Laurent,\\nsee you, then", u"Hi Laurent,\nsee you, then"),
+            (u"TITLE:Smith, Jones & Co", u"Smith, Jones & Co"),
+            (u"NOTE:escaped\\, and not, both", u"escaped, and not, both"),
+            (u"NOTE:a\\;b\\\\c", u"a;b\\c"),
+            (u"X-FOO:one,two", u"one,two"),
+        ]
+        for version in ("2.1", "3.0"):
+            for line, value in cases:
+                card = base.readOne(
+                    u"BEGIN:VCARD\r\nVERSION:{0}\r\nFN:x\r\nN:x;;;;\r\n{1}\r\nEND:VCARD\r\n".format(version, line)
+                )
+                name = line.split(u":")[0].lower()
+                self.assertEqual(card.contents[name][0].value, value)
+
+    def test_list_and_structured_values_still_split(self):
+        card = base.readOne(
+            u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\r\nN:x;;;;\r\n"
+            u"CATEGORIES:a,b\\,c\r\nADR:;;1 Main St,Apt 2;Town;;;\r\nORG:Org;Unit\r\nEND:VCARD\r\n"
+        )
+        self.assertEqual(card.categories.value, [u"a", u"b,c"])
+        self.assertEqual(card.adr.value.street, [u"1 Main St", u"Apt 2"])
+        self.assertEqual(card.org.value, [u"Org", u"Unit"])
 
 class TestIcalendar(unittest.TestCase):
     """
@@ -1437,6 +1465,21 @@ class TestIcalendar(unittest.TestCase):
             cal.vevent.dtend.value.astimezone(tzutc()),
             datetime.datetime(2026, 12, 7, 13, 0, tzinfo=tzutc()))
 
+    def test_unescaped_comma_in_text_property(self):
+        """
+        Outlook doesn't escape commas in text values; a comma in a
+        single-valued property such as DESCRIPTION is part of the value (#128).
+        """
+        cal = base.readOne(
+            u"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Microsoft Corporation//Outlook MIMEDIR//EN\r\n"
+            u"BEGIN:VEVENT\r\nUID:x\r\nDTSTART:20240101T100000Z\r\n"
+            u"SUMMARY:Lunch, then meeting\r\n"
+            u"DESCRIPTION:Hi Laurent,\\nYou have been requested to meet\r\n"
+            u"CATEGORIES:a,b\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        self.assertEqual(cal.vevent.summary.value, u"Lunch, then meeting")
+        self.assertEqual(cal.vevent.description.value, u"Hi Laurent,\nYou have been requested to meet")
+        self.assertEqual(cal.vevent.categories.value, [u"a", u"b"])
 
 class TestChangeTZ(unittest.TestCase):
     """
