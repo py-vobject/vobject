@@ -115,6 +115,23 @@ def decodeQuotedPrintable(component):
                 raise ParseError(f"Can't decode {child.name} as {charset}: {ex}", child.lineNumber) from ex
 
 
+def checkWritableAsIs(line):
+    """
+    Raise VObjectError if ``line`` can't be written exactly as it is.
+
+    A quoted-printable value is held decoded, and there's no encoder yet,
+    so it can only be written with ``correct=True`` (without the parameter).
+    """
+    if transferEncoding(line) == QUOTED_PRINTABLE:
+        from .base import VObjectError  # pylint: disable=import-outside-toplevel,cyclic-import
+
+        raise VObjectError(
+            f"{line.name} has ENCODING=QUOTED-PRINTABLE, which can't be written as it is yet; "
+            "serialize with correct=True to write the value without it",
+            line.lineNumber,
+        )
+
+
 def decodeTransfer(value, encoding):
     """
     Undo ``encoding`` (BASE64 or QUOTED_PRINTABLE) on ``value``, giving bytes.
