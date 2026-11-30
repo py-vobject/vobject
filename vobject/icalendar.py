@@ -719,7 +719,7 @@ class TextBehavior(behavior.Behavior):
             if encodings.transferEncoding(line) == encodings.BASE64:
                 line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
             else:
-                line.value = stringToTextValues(line.value)[0]
+                line.value = stringToTextValues(line.value, listSeparator=None)[0]
             line.encoded = False
 
     @classmethod
