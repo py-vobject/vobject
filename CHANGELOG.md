@@ -56,6 +56,8 @@ vobject 1.0.0 (unreleased)
     allow, such as `ENCODING=BASE64` in a 3.0 card.  The default
     `serialize()` checks the corrected card, so such cards still
     serialize.
+* Lines with multi-byte UTF-8 text are now correctly folded at 75 octets,
+  as RFC 5545/6350 require, instead of 75 characters (#152).
 * `serialize(add_implicit=False)` skips adding what's implied but missing
   (vCard `VERSION`; iCalendar `PRODID`, `VERSION`, VTIMEZONEs, and
   components' `UID`, `DTSTAMP` and VALARM `ACTION`/`TRIGGER`).  With
