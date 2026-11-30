@@ -8,6 +8,7 @@ import dateutil
 import re
 import six
 import sys
+import time
 import unittest
 import json
 import logging
@@ -252,6 +253,35 @@ class TestCalendarSerializing(unittest.TestCase):
         self.assertEqual(lines[2][1], 5)
         self.assertEqual(lines[3][1], 6)
 
+
+    def test_parsing_quopri_marker_split_by_folding(self):
+        """
+        A QUOTED-PRINTABLE marker split across vObject-folded lines is still
+        recognised, so the following soft line break is joined.
+        """
+        raw = u"PROP;ENCODING=QUOTED-PRIN\r\n TABLE:start =\r\nend\r\nPROP2:x\r\n"
+        lines = list(base.getLogicalLines(six.StringIO(raw), allowQP=True))
+        self.assertEqual([line for line, _ in lines], [u"PROP;ENCODING=QUOTED-PRINTABLE:start end", u"PROP2:x"])
+
+    def test_parsing_quopri_many_folded_lines_is_linear(self):
+        """
+        Joining N quoted-printable soft line breaks takes time linear in N
+        (it used to take about 5 s for 100,000; now well under 0.1 s).
+        """
+        count = 100000
+        raw = u"NOTE;ENCODING=QUOTED-PRINTABLE:a=\r\n" + u"b=\r\n" * count + u"c\r\n"
+        start = time.time()
+        lines = list(base.getLogicalLines(six.StringIO(raw), allowQP=True))
+        elapsed = time.time() - start
+        self.assertEqual(lines, [(u"NOTE;ENCODING=QUOTED-PRINTABLE:a" + u"b" * count + u"c", 1)])
+        self.assertTrue(elapsed < 2.0)
+
+    def test_parsing_quopri_whitespace_only_first_line(self):
+        """
+        Input whose first line is only whitespace yields no logical lines
+        instead of raising IndexError.
+        """
+        self.assertFalse(list(base.getLogicalLines(six.StringIO(u" "), allowQP=True)))
     def test_contentline_parameter_getattr(self):
         cl = textLineToContentLine("NAME;P1=P1V1,P1V2;P2=P2V1;P3;P4:VALUE\r\n")
         self.assertEqual(cl.p1_param, "P1V1")

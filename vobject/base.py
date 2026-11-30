@@ -9,6 +9,7 @@ import re
 import six
 import sys
 
+from .linebuffer import LogicalLineBuffer
 
 # ------------------------------------ Python 2/3 compatibility challenges  ----
 # Python 3 no longer has a basestring type, so....
@@ -939,11 +940,10 @@ def getLogicalLines(fp, allowQP=True):
         # trailing '=' will protect it.  A line that ends with an
         # EQUALS-SIGN should escape it (=3D).
 
-        quotedPrintable = False
-        newbuffer = six.StringIO
-        logicalLine = newbuffer()
-        lineNumber = 0
-        lineStartNumber = 1
+        logical_line_qp_encoded = False
+        logical_line_buffer = LogicalLineBuffer()
+        line_number = 0
+        starting_line_number = 1
 
         while True:
             line = fp.readline()
@@ -951,7 +951,7 @@ def getLogicalLines(fp, allowQP=True):
                 break
 
             line = line.rstrip(CRLF)
-            lineNumber += 1
+            line_number += 1
 
             if len(line) == 0:
                 # This is a fragile hack!
@@ -971,40 +971,36 @@ def getLogicalLines(fp, allowQP=True):
                 # Removing the empty line from the 1238 test causes other
                 # issues, so for now, this is checking for zero-length,
                 # which allows both test cases to pass.
-
-                if logicalLine.tell() > 0:
-                    yield logicalLine.getvalue(), lineStartNumber
-                lineStartNumber = lineNumber
-                logicalLine = newbuffer()
-                quotedPrintable = False
+                if logical_line_buffer.length > 0:
+                    yield logical_line_buffer.getvalue(), starting_line_number
+                starting_line_number = line_number
+                logical_line_buffer = LogicalLineBuffer()
+                logical_line_qp_encoded = False
                 continue
 
             # If the logical line text read so far appears to be part of a
             # Quoted-Printable folded line, and we're supposed to decode
             # that, then append this line to it.
-            if quotedPrintable and allowQP:
-                # Remove trailing '=' from accumulated text (ugly!).
-                cur = logicalLine.getvalue()
-                cur = cur[:-1]
-                logicalLine.seek(0, 0)
-                logicalLine.write(cur)
+            if logical_line_qp_encoded and allowQP:
+                # Remove trailing '=' from accumulated text.
+                logical_line_buffer.drop_last_char()
                 # Append this line, and reset the QP flag.
-                logicalLine.write(line)
-                quotedPrintable = False
+                logical_line_buffer.write(line)
+                logical_line_qp_encoded = False
             elif line[0] in SPACEORTAB:
                 # Accumulate a vObject-style folded line.
-                logicalLine.write(line[1:])
-            elif logicalLine.tell() > 0:
+                logical_line_buffer.write(line[1:])
+            elif logical_line_buffer.length > 0:
                 # This isn't a folded line, so yield the accumulated text
                 # as a logical line, and reset the accumulation buffer.
-                yield logicalLine.getvalue(), lineStartNumber
-                lineStartNumber = lineNumber
-                logicalLine = newbuffer()
-                logicalLine.write(line)
+                yield logical_line_buffer.getvalue(), starting_line_number
+                starting_line_number = line_number
+                logical_line_buffer = LogicalLineBuffer()
+                logical_line_buffer.write(line)
             else:
                 # Start accumulating a new logical line.
-                logicalLine = newbuffer()
-                logicalLine.write(line)
+                logical_line_buffer = LogicalLineBuffer()
+                logical_line_buffer.write(line)
 
             # vCard 2.1 allows parameters to be encoded without a parameter
             # name, so we need to look for either ENCODING=QUOTED-PRINTABLE
@@ -1012,14 +1008,15 @@ def getLogicalLines(fp, allowQP=True):
             # unlikely, but possible.
             #
             # If it is QP-encoded, and has a trailing '=' indicating the next
-            # line is a folded continuation, flag that.
-            val = logicalLine.getvalue()
-            if val[-1] == '=' and val.lower().find('quoted-printable') >= 0:
-                quotedPrintable = True
+            # line is a folded continuation, flag that.  The buffer tracks
+            # both as lines are added, so this doesn't rescan the whole
+            # accumulated text for every physical line.
+            if logical_line_buffer.endswith("=") and logical_line_buffer.qp_marker_seen:
+                logical_line_qp_encoded = True
 
         # Return any remaining accumulated text as a logical line.
-        if logicalLine.tell() > 0:
-            yield logicalLine.getvalue(), lineStartNumber
+        if logical_line_buffer.length > 0:
+            yield logical_line_buffer.getvalue(), starting_line_number
 
 
 def textLineToContentLine(text, n=None):
