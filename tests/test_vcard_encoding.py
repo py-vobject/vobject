@@ -96,10 +96,10 @@ def test_no_op_encodings(params):
 
 @pytest.mark.parametrize("params", ["ENCODING=QUOTED-PRINTABLE", "QUOTED-PRINTABLE"])
 def test_quoted_printable(params):
-    """QP: valid in 2.1, not in 3.0; written decoded, without the parameter."""
+    """QP: valid in 2.1 and written as QP; not valid in 3.0, written plain."""
     card = vobject.readOne(_vcard("2.1", f"NOTE;{params}:a=3Db"))
     assert card.validate()
-    assert _lines(card, "NOTE") == ["NOTE:a=b"]
+    assert _lines(card, "NOTE") == [f"NOTE;{params}:a=3Db"]
 
     card = vobject.readOne(_vcard("3.0", f"NOTE;{params}:a=3Db"))
     with pytest.raises(ValidateError, match="write the value without a transfer encoding"):

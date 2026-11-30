@@ -1,3 +1,5 @@
+import io
+
 import pytest
 
 import vobject
@@ -62,17 +64,58 @@ def test_base64_round_trip(data):
     assert encodings.decodeTransfer(text, encodings.BASE64) == data
 
 
-def test_quoted_printable_has_no_encoder_yet():
-    with pytest.raises(NotImplementedError):
-        encodings.encodeTransfer(b"x", encodings.QUOTED_PRINTABLE)
-
-
 @pytest.mark.parametrize(
-    "value,written",
-    [("QUOTED-PRINTABLE", False), ("quoted-printable", False), ("BASE64", True), ("b", True), ("8BIT", True)],
+    "data,text",
+    [
+        (b"plain text; with: punctuation", "plain text; with: punctuation"),
+        (b"a=b", "a=3Db"),
+        ("Café".encode(), "Caf=C3=A9"),
+        (b"line1\r\nline2", "line1=0D=0Aline2"),
+        (b"tab\there", "tab\there"),
+        (b"trailing space ", "trailing space=20"),
+        (b"trailing tab\t", "trailing tab=09"),
+        (b"\x00\x7f", "=00=7F"),
+        (b"", ""),
+    ],
 )
-def test_is_written_encoding(value, written):
-    assert encodings.isWrittenEncoding(value) is written
+def test_encode_quoted_printable(data, text):
+    assert encodings.encodeTransfer(data, encodings.QUOTED_PRINTABLE) == text
+    assert encodings.decodeTransfer(text, encodings.QUOTED_PRINTABLE) == data
+
+
+@pytest.mark.parametrize("data", [bytes(range(256)), "日本語のテキスト".encode("shift_jis"), b"x" * 500])
+def test_quoted_printable_round_trip(data):
+    text = encodings.encodeTransfer(data, encodings.QUOTED_PRINTABLE)
+    assert encodings.decodeTransfer(text, encodings.QUOTED_PRINTABLE) == data
+
+
+def _fold(header, encoded, length=76):
+    buf = io.StringIO()
+    encodings.foldQuotedPrintable(buf, header, encoded, length)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("value", ["x" * 200, "=C3=A9" * 60, "a" + "=C3=A9" * 40 + "b" * 30, ""])
+@pytest.mark.parametrize("header", ["NOTE;ENCODING=QUOTED-PRINTABLE:", "X-" + "H" * 80 + ":"])
+def test_fold_quoted_printable(header, value):
+    folded = _fold(header, value)
+    assert folded.endswith("\r\n")
+    physical = folded[:-2].split("\r\n")
+    for line in physical[:-1]:
+        assert line.endswith("=")
+    assert all(len(line) <= 76 for line in physical) or len(header) > 75
+    assert all(not line.startswith((" ", "\t")) for line in physical[1:])
+    # Removing the soft breaks gives back the header and value, with no =XX split.
+    assert folded[:-2].replace("=\r\n", "") == header + value
+    for line in physical:
+        assert not line.rstrip("=").endswith(("=", "=C", "=A"))
+
+
+def test_fold_quoted_printable_read_back():
+    buf = io.StringIO()
+    encodings.foldQuotedPrintable(buf, "NOTE;ENCODING=QUOTED-PRINTABLE:", "=C3=A9" * 60)
+    lines = list(vobject.base.getLogicalLines(io.StringIO(buf.getvalue()), allowQP=True))
+    assert lines == [("NOTE;ENCODING=QUOTED-PRINTABLE:" + "=C3=A9" * 60, 1)]
 
 
 def test_content_line_no_longer_decodes():
@@ -100,13 +143,13 @@ def test_vcalendar_1_0_quoted_printable():
     cal = vobject.readOne(VCALENDAR_1_0)
     assert cal.vevent.description.value == "Café = ok"
     lines = cal.serialize().split("\r\n")
-    assert "DESCRIPTION;CHARSET=UTF-8:Café = ok" in lines
+    assert "DESCRIPTION;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Caf=C3=A9 =3D ok" in lines
 
 
 def test_quoted_printable_in_component_without_behavior():
     component = vobject.readOne("BEGIN:FOO\r\nNOTE;ENCODING=QUOTED-PRINTABLE:a=3Db\r\nEND:FOO\r\n")
     assert component.note.value == "a=b"
-    assert component.serialize() == "BEGIN:FOO\r\nNOTE:a=b\r\nEND:FOO\r\n"
+    assert component.serialize() == "BEGIN:FOO\r\nNOTE;ENCODING=QUOTED-PRINTABLE:a=3Db\r\nEND:FOO\r\n"
 
 
 def test_quoted_printable_in_unnamed_top_component():

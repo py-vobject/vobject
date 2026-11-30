@@ -1063,8 +1063,6 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
             foldOneLine(outbuf, f"{groupString}END:{obj.name}", lineLength)
 
     elif isinstance(obj, ContentLine):
-        if not conform:
-            encodings.checkWritableAsIs(obj)
         startedEncoded = obj.encoded
         if obj.behavior and not startedEncoded:
             obj.behavior.encode(obj)
@@ -1075,31 +1073,31 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
             s.write(obj.group + ".")
         s.write(str_(obj.name.upper()))
         for param in obj.singletonparams:
-            if not encodings.isWrittenEncoding(param):
-                continue
             try:
                 s.write(f";{param}")
             except (UnicodeDecodeError, UnicodeEncodeError):
                 s.write(f";{param.encode('utf-8')}")
         keys = sorted(obj.params.keys())
         for key in keys:
-            values = obj.params[key]
-            if key == "ENCODING":
-                values = [v for v in values if encodings.isWrittenEncoding(v)]
-                if not values:
-                    continue
-            paramstr = ",".join(dquoteEscape(p) for p in values)
+            paramstr = ",".join(dquoteEscape(p) for p in obj.params[key])
             try:
                 s.write(f";{key}={paramstr}")
             except (UnicodeDecodeError, UnicodeEncodeError):
                 s.write(f";{key}={paramstr.encode('utf-8')}")
+        s.write(":")
         try:
-            s.write(f":{obj.value}")
-        except (UnicodeDecodeError, UnicodeEncodeError):
-            s.write(f":{obj.value.encode('utf-8')}")
-        if obj.behavior and not startedEncoded:
-            obj.behavior.decode(obj)
-        foldOneLine(outbuf, s.getvalue(), lineLength)
+            if encodings.transferEncoding(obj) == encodings.QUOTED_PRINTABLE:
+                encoded = encodings.encodeQuotedPrintable(obj, obj.value)
+                encodings.foldQuotedPrintable(outbuf, s.getvalue(), encoded)
+            else:
+                try:
+                    s.write(f"{obj.value}")
+                except (UnicodeDecodeError, UnicodeEncodeError):
+                    s.write(f"{obj.value.encode('utf-8')}")
+                foldOneLine(outbuf, s.getvalue(), lineLength)
+        finally:
+            if obj.behavior and not startedEncoded:
+                obj.behavior.decode(obj)
 
     return buf or outbuf.getvalue()
 
