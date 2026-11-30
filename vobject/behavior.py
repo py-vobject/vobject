@@ -157,9 +157,14 @@ class Behavior:
 
         Default is to call base.defaultSerialize.
 
+        The add_implicit and correct keywords (see base.VBase.serialize)
+        arrive in kwargs; with add_implicit=False, implicit parameters
+        aren't generated.
         """
-
-        cls.generateImplicitParameters(obj)
+        add_implicit = kwargs.pop("add_implicit", True)
+        correct = kwargs.pop("correct", True)
+        if add_implicit:
+            cls.generateImplicitParameters(obj)
         if validate:
             cls.validate(obj, raiseException=True)
 
@@ -170,7 +175,7 @@ class Behavior:
             transformed = obj
             undoTransform = False
 
-        out = base.defaultSerialize(transformed, buf, lineLength)
+        out = base.defaultSerialize(transformed, buf, lineLength, add_implicit=add_implicit, correct=correct)
         if undoTransform:
             obj.transformToNative()
         return out

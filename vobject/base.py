@@ -1,5 +1,7 @@
 """vobject module for reading vCard and vCalendar files."""
 
+# pylint: disable=too-many-lines
+
 import copy
 import io
 import logging
@@ -207,18 +209,23 @@ class VBase:
     def transformChildrenFromNative(self, clearBehavior=True):
         """Recursively transform native children to vanilla representations."""
 
-    def serialize(self, buf=None, lineLength=75, validate=True, behavior=None, *args, correct=True, **kwargs):
+    def serialize(
+        self, buf=None, lineLength=75, validate=True, behavior=None, *args, add_implicit=True, correct=True, **kwargs
+    ):
         """
         Serialize to buf if it exists, otherwise return a string.
 
         Use self.behavior.serialize if behavior exists.
 
-        With correct (the default), first correct what has a valid
-        equivalent in the behavior's spec, such as a vCard ENCODING
-        spelling; this is undone afterwards, so self isn't changed, and
-        validate checks the corrected result.  With correct=False, write
-        what's there.
+        add_implicit (default True): first add what's implied but missing,
+        such as VERSION, PRODID, or an event's UID and DTSTAMP; they stay.
+        correct (default True): first correct what has a valid equivalent
+        in the spec, such as a vCard ENCODING spelling, undone afterwards;
+        validate then checks the corrected result.  With both off and
+        validate=False, what's there is written as it is.
         """
+        # Pass the flags only when off, for behaviors that don't take them.
+        flags = {k: False for k, v in (("add_implicit", add_implicit), ("correct", correct)) if not v}
         if not behavior:
             behavior = self.behavior
 
@@ -227,14 +234,14 @@ class VBase:
                 logger.debug("serializing %s with behavior %s", self.name, self.behavior)
             undo = behavior.apply_corrections(self) if correct else None
             try:
-                return behavior.serialize(self, buf, lineLength, validate, *args, **kwargs)
+                return behavior.serialize(self, buf, lineLength, validate, *args, **flags, **kwargs)
             finally:
                 if undo is not None:
                     undo()
         else:
             if DEBUG:
                 logger.debug("serializing %s without behavior", self.name)
-            return defaultSerialize(self, buf, lineLength)
+            return defaultSerialize(self, buf, lineLength, add_implicit=add_implicit, correct=correct)
 
 
 def toVName(name, stripNum=0, upper=False):
@@ -1032,9 +1039,11 @@ def foldOneLine(outbuf, input_, lineLength=75):
     write_to_outbuf(text="\r\n")
 
 
-def defaultSerialize(obj, buf, lineLength):
+def defaultSerialize(obj, buf, lineLength, add_implicit=True, correct=True):
     """
     Encode and fold obj and its children, write to buf or return a string.
+
+    add_implicit and correct are passed on to the children's serialize().
     """
     outbuf = buf or io.StringIO()
 
@@ -1047,11 +1056,13 @@ def defaultSerialize(obj, buf, lineLength):
             foldOneLine(outbuf, f"{groupString}BEGIN:{obj.name}", lineLength)
         for child in obj.getSortedChildren():
             # validate is recursive, we only need to validate once
-            child.serialize(outbuf, lineLength, validate=False)
+            child.serialize(outbuf, lineLength, validate=False, add_implicit=add_implicit, correct=correct)
         if obj.useBegin:
             foldOneLine(outbuf, f"{groupString}END:{obj.name}", lineLength)
 
     elif isinstance(obj, ContentLine):
+        if not correct:
+            encodings.checkWritableAsIs(obj)
         startedEncoded = obj.encoded
         if obj.behavior and not startedEncoded:
             obj.behavior.encode(obj)

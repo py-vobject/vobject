@@ -56,6 +56,15 @@ vobject 1.0.0 (unreleased)
     allow, such as `ENCODING=BASE64` in a 3.0 card.  The default
     `serialize()` checks the corrected card, so such cards still
     serialize.
+* `serialize(add_implicit=False)` skips adding what's implied but missing
+  (vCard `VERSION`; iCalendar `PRODID`, `VERSION`, VTIMEZONEs, and
+  components' `UID`, `DTSTAMP` and VALARM `ACTION`/`TRIGGER`).  With
+  `validate=True` the card or calendar is then checked as it is.  With
+  `add_implicit=False, correct=False, validate=False`, it's written as it
+  is.
+  * `serialize(correct=False)` raises `VObjectError` for a
+    quoted-printable property, which can't yet be written as it is,
+    instead of silently leaving out its `ENCODING` parameter.
 
 vobject 0.9.10 released
 --
