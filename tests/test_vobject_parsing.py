@@ -305,3 +305,11 @@ def test_parsing_quopri_many_folded_lines_is_linear():
 
     assert lines == [("NOTE;ENCODING=QUOTED-PRINTABLE:a" + "b" * count + "c", 1)]
     assert elapsed < 2.0
+
+
+def test_parsing_quopri_whitespace_only_first_line():
+    """
+    Input whose first line is only whitespace yields no logical lines
+    instead of raising IndexError.
+    """
+    assert not list(vobject.base.getLogicalLines(io.StringIO(" "), allowQP=True))

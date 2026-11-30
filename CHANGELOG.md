@@ -56,6 +56,10 @@ vobject 1.0.0 (unreleased)
     allow, such as `ENCODING=BASE64` in a 3.0 card.  The default
     `serialize()` checks the corrected card, so such cards still
     serialize.
+* Parsing quoted-printable values folded over many soft line breaks with
+  `allowQP=True` is now linear rather than quadratic in the number of
+  folded lines (#158).  Input whose first line is only whitespace no
+  longer raises `IndexError`.
 
 vobject 0.9.10 released
 --
