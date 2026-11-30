@@ -148,7 +148,7 @@ class VCardTextBehavior(behavior.Behavior):
                 else:
                     line.value = codecs.decode(line.value.encode("utf-8"), "base64")
             else:
-                line.value = stringToTextValues(line.value)[0]
+                line.value = stringToTextValues(line.value, listSeparator=None)[0]
             line.encoded = False
 
     @classmethod
