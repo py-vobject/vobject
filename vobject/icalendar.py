@@ -1,11 +1,12 @@
 # pylint: disable=c0302
 """Definitions and behavior for iCalendar, also known as vCalendar 2.0"""
 
-import base64
+import copy
 import datetime
 import io
 import logging
 import random  # for generating a UID
+import re
 import socket
 import string
 from functools import partial
@@ -27,7 +28,7 @@ except ImportError:
 
     pytz = Pytz  # keeps quantifiedcode happy
 
-from . import behavior
+from . import behavior, encodings
 from .base import (
     Component,
     ContentLine,
@@ -52,6 +53,17 @@ FREQUENCIES = ("YEARLY", "MONTHLY", "WEEKLY", "DAILY", "HOURLY", "MINUTELY", "SE
 
 ZERO_DELTA = datetime.timedelta(0)
 twoHours = datetime.timedelta(hours=2)
+
+# Years covered by a generated VTIMEZONE when no datetime needs more
+VTIMEZONE_START_YEAR = 2000
+VTIMEZONE_END_YEAR = 2030
+# Earliest start year; settzinfo costs one pass per year
+VTIMEZONE_MIN_START_YEAR = 1900
+# pytz has no transitions after 2037, so a later end year would drop DST
+VTIMEZONE_MAX_END_YEAR = 2037
+
+UTC_UNTIL_RE = re.compile(r"(?<![^;:])(UNTIL=)(\d{8}T\d{6})Z(?=;|$)", re.IGNORECASE)
+OFFSET_RE = re.compile(r"^([+-])(\d{2})(\d{2})(\d{2})?$")
 
 # ---------------------------- TZID registry -----------------------------------
 __tzidMap = {}
@@ -143,15 +155,23 @@ class TimezoneComponent(Component):
         good_lines = ("rdate", "rrule", "dtstart", "tzname", "tzoffsetfrom", "tzoffsetto", "tzid")
         # serialize encodes as utf-8, cStringIO will leave utf-8 alone
         buffer = io.StringIO()
-        # allow empty VTIMEZONEs
-        if len(self.contents) == 0:
+        # allow empty VTIMEZONEs, and ones without any STANDARD or DAYLIGHT
+        # observance: RFC 5545 requires one, but some clients write only a
+        # TZID.  Properties using that TZID are then resolved by name.
+        if "standard" not in self.contents and "daylight" not in self.contents:
             return None
 
         def customSerialize(obj):
             if isinstance(obj, Component):
                 foldOneLine(buffer, "BEGIN:" + obj.name)
+                offsetfrom = getattr(obj, "tzoffsetfrom", None)
                 for child in obj.lines():
                     if child.name.lower() in good_lines:
+                        if child.name.lower() == "rrule" and offsetfrom is not None:
+                            value = localUntil(child.value, offsetfrom.value)
+                            if value != child.value:
+                                child = copy.copy(child)
+                                child.value = value
                         child.serialize(buffer, 75, validate=False)
                 for comp in obj.components():
                     customSerialize(comp)
@@ -537,7 +557,6 @@ class RecurringComponent(Component):
                     # add the rrule or exrule to the rruleset
                     addfunc(rule)
 
-                added = False
                 if name in ["rrule", "rdate"] and addRDate:
                     # rlist = rruleset._rrule if name == 'rrule' else rruleset._rdate
                     try:
@@ -553,21 +572,14 @@ class RecurringComponent(Component):
                         if name == "rrule":
                             if rruleset._rrule[-1][0] != adddtstart:
                                 rruleset.rdate(adddtstart)
-                                added = True
                                 if rruleset._rrule[-1]._count is not None:
                                     rruleset._rrule[-1]._count -= 1
-                            else:
-                                added = False
                         elif name == "rdate":
                             if rruleset._rdate[0] != adddtstart:
                                 rruleset.rdate(adddtstart)
-                                added = True
-                            else:
-                                added = False
                     except IndexError:
                         # it's conceivable that an rrule has 0 datetimes
-                        added = False
-                print("unused variables", added)  # TODO: remove if not required
+                        pass
         return rruleset
 
     def setrruleset(self, rruleset):
@@ -710,11 +722,10 @@ class TextBehavior(behavior.Behavior):
         Remove backslash escaping from line.value.
         """
         if line.encoded:
-            encoding = getattr(line, "encoding_param", None)
-            if encoding and encoding.upper() == cls.base64string:
-                line.value = base64.b64decode(line.value)
+            if encodings.transferEncoding(line) == encodings.BASE64:
+                line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
             else:
-                line.value = stringToTextValues(line.value)[0]
+                line.value = stringToTextValues(line.value, listSeparator=None)[0]
             line.encoded = False
 
     @classmethod
@@ -723,9 +734,9 @@ class TextBehavior(behavior.Behavior):
         Backslash escape line.value.
         """
         if not line.encoded:
-            encoding = getattr(line, "encoding_param", None)
-            if encoding and encoding.upper() == cls.base64string:
-                line.value = base64.b64encode(line.value.encode("utf-8")).decode("utf-8").replace("\n", "")
+            if encodings.transferEncoding(line) == encodings.BASE64:
+                value = line.value if isinstance(line.value, bytes) else line.value.encode("utf-8")
+                line.value = encodings.encodeTransfer(value, encodings.BASE64)
             else:
                 line.value = backslashEscape(line.value)
             line.encoded = True
@@ -882,6 +893,13 @@ class MultiDateBehavior(behavior.Behavior):
     """
     Parent Behavior for ContentLines containing one or more DATE, DATE-TIME, or
     PERIOD.
+
+    The native value is a Python list whose items are all the same
+    type: datetime.date (DATE), datetime.datetime (DATE-TIME), or a
+    tuple of (datetime.datetime, datetime.timedelta) or (datetime.datetime,
+    datetime.datetime) representing a PERIOD.  RFC 5545 only allows
+    periods in RDATE.
+
     """
 
     hasNative = True
@@ -910,36 +928,142 @@ class MultiDateBehavior(behavior.Behavior):
         return obj
 
     @staticmethod
-    def transformFromNative(obj):
+    def _valueType(val):
+        """
+        Return the iCalendar value type of one native list item, or None.
+        """
+        if isinstance(val, tuple):
+            if (
+                len(val) == 2
+                and isinstance(val[0], datetime.datetime)
+                and isinstance(val[1], (datetime.datetime, datetime.timedelta))
+            ):
+                return "PERIOD"
+            return None
+        # Check datetime first: datetime.datetime is a subclass of datetime.date.
+        if isinstance(val, datetime.datetime):
+            return "DATE-TIME"
+        if isinstance(val, datetime.date):
+            return "DATE"
+        return None
+
+    @classmethod
+    def _analyze(cls, values):
+        """
+        Check a native value, and work out how to serialize it.
+
+        Return (valueType, tzinfo, problem): the value type shared by all
+        items; the timezone to write date-times in (None if there are no
+        timezone-aware date-times); and why the value can't be serialized,
+        or None if it can.
+        """
+        if not isinstance(values, list):
+            return None, None, "value must be a list"
+        types = {cls._valueType(val) for val in values}
+        if None in types:
+            return None, None, "values must be dates, datetimes, or (datetime, timedelta or datetime) periods"
+        if len(types) > 1:
+            return None, None, f"values must all be the same type, not a mix of {', '.join(sorted(types))}"
+        valueType = types.pop() if types else None
+
+        if valueType == "DATE-TIME":
+            datetimes = list(values)
+        elif valueType == "PERIOD":
+            datetimes = [d for period in values for d in period if isinstance(d, datetime.datetime)]
+        else:
+            return valueType, None, None
+
+        # One line has at most one TZID, which covers every value without a
+        # "Z".  Floating date-times can share a line with UTC ones, but not
+        # with date-times that need a TZID (RFC 5545 3.2.19).
+        zones = list({id(d.tzinfo): d.tzinfo for d in datetimes if d.tzinfo is not None}.values())
+        floating = any(d.tzinfo is None for d in datetimes)
+        if floating and any(not tzinfo_eq(zone, utc) for zone in zones):
+            return valueType, None, "can't mix floating date-times with date-times in a timezone other than UTC"
+        # Write all timezone-aware date-times in the first one's timezone.
+        return valueType, (zones[0] if zones else None), None
+
+    @classmethod
+    def lineValidate(cls, line, raiseException, complainUnrecognized):
+        """
+        Check the RFC 5545 rules for RDATE and EXDATE values.
+        """
+        problem = cls._validationProblem(line)
+        if problem is None:
+            return True
+        if raiseException:
+            raise ValidateError(f"{line.name}: {problem}", getattr(line, "lineNumber", None))
+        return False
+
+    @classmethod
+    def _validationProblem(cls, line):
+        """
+        Return why line breaks the RFC 5545 rules, or None if it doesn't.
+        """
+        if line.isNative:
+            if isinstance(line.value, list) and not line.value:
+                return "must have at least one value"
+            valueType, _, problem = cls._analyze(line.value)
+        else:
+            # Validation runs before parsed values are made native, so check
+            # the text form too.
+            if isinstance(line.value, str) and not line.value.strip():
+                return "must have at least one value"
+            valueType, problem = getattr(line, "value_param", "DATE-TIME").upper(), None
+
+        if problem is None and valueType == "PERIOD" and line.name.upper() == "EXDATE":
+            problem = "values can't be periods (RFC 5545 3.8.5.1)"
+        return problem
+
+    @classmethod
+    def transformFromNative(cls, obj):
         """
         Replace the date, datetime or period tuples in obj.value with
         appropriate strings.
+
+        The VALUE parameter is set from the values' type, and TZID from the
+        first timezone-aware date-time.  Other timezone-aware date-times are
+        converted to that timezone, so every value keeps its instant.
         """
-        if obj.value and type(obj.value[0]) is datetime.date:
-            obj.isNative = False
+        if not obj.isNative:
+            return obj
+        valueType, tzinfo, problem = cls._analyze(obj.value)
+        if problem is not None:
+            raise NativeError(f"{obj.name}: {problem}")
+
+        values = obj.value
+        obj.isNative = False
+        if not values:
+            obj.value = ""
+            return obj
+
+        if valueType == "DATE":
             obj.value_param = "DATE"
-            obj.value = ",".join([dateToString(val) for val in obj.value])
+            obj.value = ",".join(dateToString(val) for val in values)
             return obj
+
+        def inZone(dt):
+            if tzinfo is None or dt.tzinfo is None or dt.tzinfo is tzinfo:
+                return dt
+            return dt.astimezone(tzinfo)
+
+        if tzinfo is not None:
+            tzid = TimezoneComponent.registerTzinfo(tzinfo)
+            if tzid is not None:
+                obj.tzid_param = tzid
+
+        if valueType == "PERIOD":
+            obj.value_param = "PERIOD"
+            obj.value = ",".join(
+                periodToString((inZone(start), inZone(end) if isinstance(end, datetime.datetime) else end))
+                for start, end in values
+            )
         else:
-            if obj.isNative:
-                obj.isNative = False
-                transformed = []
-                tzid = None
-                for val in obj.value:
-                    if obj.value_param == "PERIOD":
-                        if type(val[0]) is datetime.datetime and type(val[1]) is datetime.timedelta:
-                            transformed.append(periodToString(val))
-                            continue
-                        if type(val[0]) is datetime.datetime and type(val[1]) is datetime.datetime:
-                            transformed.append(dateTimeToString(val[0]) + "/" + dateTimeToString(val[1]))
-                            continue
-                    if tzid is None and type(val) is datetime.datetime:
-                        tzid = TimezoneComponent.registerTzinfo(val.tzinfo)
-                        if tzid is not None:
-                            obj.tzid_param = tzid
-                    transformed.append(dateTimeToString(val))
-                obj.value = ",".join(transformed)
-            return obj
+            # DATE-TIME is the default, so only keep an explicit VALUE=DATE-TIME.
+            if getattr(obj, "value_param", "DATE-TIME").upper() != "DATE-TIME":
+                del obj.value_param
+            obj.value = ",".join(dateTimeToString(inZone(val)) for val in values)
+        return obj
 
 
 class MultiTextBehavior(behavior.Behavior):
@@ -1013,23 +1137,30 @@ class VCalendar2_0(VCalendarComponentBehavior):
         if not hasattr(obj, "version"):
             obj.add(ContentLine("VERSION", [], cls.versionString))
         tzidsUsed = {}
+        tzidYears = {}
 
         def findTzids(obj, table):
             if isinstance(obj, ContentLine) and (obj.behavior is None or not obj.behavior.forceUTC):
                 if getattr(obj, "tzid_param", None):
                     table[obj.tzid_param] = 1
+                    tzidYears.setdefault(toUnicode(obj.tzid_param), []).extend(datetimeYears(obj.value))
                 else:
                     if type(obj.value) is list:
-                        for _ in obj.value:
-                            tzinfo = getattr(obj.value, "tzinfo", None)
-                            tzid = TimezoneComponent.registerTzinfo(tzinfo)
-                            if tzid:
-                                table[tzid] = 1
+                        # A list is written in the timezone of its first
+                        # timezone-aware date-time (periods included), as in
+                        # MultiDateBehavior.transformFromNative.
+                        items = (part for val in obj.value for part in (val if isinstance(val, tuple) else (val,)))
+                        tzinfo = next((i.tzinfo for i in items if getattr(i, "tzinfo", None) is not None), None)
+                        tzid = TimezoneComponent.registerTzinfo(tzinfo)
+                        if tzid:
+                            table[tzid] = 1
+                            tzidYears.setdefault(toUnicode(tzid), []).extend(datetimeYears(obj.value))
                     else:
                         tzinfo = getattr(obj.value, "tzinfo", None)
                         tzid = TimezoneComponent.registerTzinfo(tzinfo)
                         if tzid:
                             table[tzid] = 1
+                            tzidYears.setdefault(toUnicode(tzid), []).extend(datetimeYears(obj.value))
             for child in obj.getChildren():
                 if obj.name != "VTIMEZONE":
                     findTzids(child, table)
@@ -1039,7 +1170,29 @@ class VCalendar2_0(VCalendarComponentBehavior):
         for tzid in tzidsUsed:
             tzid = toUnicode(tzid)
             if tzid != "UTC" and tzid not in oldtzids:
-                obj.add(TimezoneComponent(tzinfo=getTzid(tzid)))
+                tzinfo = getTzid(tzid)
+                start, end = vtimezoneYears(tzidYears.get(tzid, ()))
+                if tzinfo is None or (start, end) == (VTIMEZONE_START_YEAR, VTIMEZONE_END_YEAR):
+                    obj.add(TimezoneComponent(tzinfo=tzinfo))
+                else:
+                    vtimezone = TimezoneComponent()
+                    try:
+                        vtimezone.settzinfo(tzinfo, start, end)
+                    except (OverflowError, ValueError, pytz.AmbiguousTimeError, pytz.NonExistentTimeError) as exc:
+                        # some zones' early history breaks settzinfo's
+                        # assumptions; keep the default range instead
+                        logger.warning(
+                            "Could not generate VTIMEZONE for %s covering %d-%d (%s); "
+                            "falling back to default range %d-%d",
+                            tzid,
+                            start,
+                            end,
+                            exc,
+                            VTIMEZONE_START_YEAR,
+                            VTIMEZONE_END_YEAR,
+                        )
+                        vtimezone = TimezoneComponent(tzinfo=tzinfo)
+                    obj.add(vtimezone)
 
     @classmethod
     def serialize(cls, obj, buf, lineLength, validate=True, *args, **kwargs):
@@ -1051,16 +1204,20 @@ class VCalendar2_0(VCalendarComponentBehavior):
 
         Default is to call base.defaultSerialize.
 
+        The add_implicit and conform keywords (see base.VBase.serialize)
+        arrive in kwargs; with add_implicit=False, PRODID, VERSION,
+        VTIMEZONEs and the components' UID and DTSTAMP aren't added.
         """
-
-        cls.generateImplicitParameters(obj)
+        add_implicit = kwargs.pop("add_implicit", True)
+        conform = kwargs.pop("conform", True)
+        if add_implicit:
+            cls.generateImplicitParameters(obj)
         if validate:
             cls.validate(obj, raiseException=True)
         if obj.isNative:
-            transformed = obj.transformFromNative()
+            obj.transformFromNative()
             undoTransform = True
         else:
-            transformed = obj
             undoTransform = False
 
         outbuf = buf or io.StringIO()
@@ -1100,13 +1257,12 @@ class VCalendar2_0(VCalendarComponentBehavior):
 
         for child in children:
             # validate is recursive, we only need to validate once
-            child.serialize(outbuf, lineLength, validate=False)
+            child.serialize(outbuf, lineLength, validate=False, add_implicit=add_implicit, conform=conform)
         if obj.useBegin:
             foldOneLine(outbuf, f"{groupString}END:{obj.name}", lineLength)
         out = buf or outbuf.getvalue()
         if undoTransform:
             obj.transformToNative()
-        print("unused variables", transformed)  # TODO: remove if not required
         return out
 
 
@@ -1773,6 +1929,76 @@ def timeToString(dateOrDateTime) -> str:
 
 def dateToString(date) -> str:
     return f"{date.year:04d}{date.month:02d}{date.day:02d}"
+
+
+def datetimeYears(value):
+    """
+    Return the years of the datetimes in a property value.
+
+    The value may be a datetime, a list of datetimes, or a list of PERIOD
+    tuples. Anything else, such as a DATE or an unparsed string, is ignored.
+    """
+    values = value if isinstance(value, list) else [value]
+    years = []
+    for item in values:
+        parts = item if isinstance(item, tuple) else (item,)
+        for part in parts:
+            if isinstance(part, datetime.datetime):
+                years.append(part.year)
+    return years
+
+
+def vtimezoneYears(years):
+    """
+    Return the (start, end) years a generated VTIMEZONE must cover.
+
+    The default range is kept unless a datetime needs more. The range
+    starts a year before the earliest datetime, so the observance already
+    in effect on its January 1 is defined; in the southern hemisphere that
+    is daylight time. The start year is not earlier than 1900, which bounds
+    the cost. The end year is capped at 2037, after which pytz knows no
+    transitions; the last rule then stays open-ended.
+    """
+    start, end = VTIMEZONE_START_YEAR, VTIMEZONE_END_YEAR
+    if years:
+        start = max(VTIMEZONE_MIN_START_YEAR, min(start, min(years) - 1))
+        end = max(end, min(max(years), VTIMEZONE_MAX_END_YEAR))
+    return start, end
+
+
+def localUntil(rule, offsetfrom):
+    """
+    Express a UTC UNTIL in an observance RRULE as local time.
+
+    RFC 5545 requires UNTIL in a VTIMEZONE RRULE to be UTC, while the
+    observance's DTSTART is local time in its TZOFFSETFROM offset.
+    dateutil's tzical parses the RRULE with ignoretz=True, so it compares
+    the UTC UNTIL to local onsets as if it were local time. East of UTC,
+    that drops the rule's final onset. Converting UNTIL to local time
+    first gives the comparison RFC 5545 intends.
+
+    Only offsets east of UTC are converted. West of UTC the conversion
+    moves UNTIL earlier, which would change how existing VTIMEZONEs read
+    when a client wrote UNTIL as local time marked with Z. Return rule
+    unchanged if it has no UTC UNTIL or offsetfrom cannot be parsed.
+    """
+    match = OFFSET_RE.match(str(offsetfrom).strip())
+    if not match:
+        return rule
+    sign, hours, minutes, seconds = match.groups()
+    delta = datetime.timedelta(hours=int(hours), minutes=int(minutes), seconds=int(seconds or 0))
+    if sign == "-" or not delta:
+        return rule
+
+    def toLocal(until):
+        try:
+            utc_until = datetime.datetime.strptime(until.group(2), "%Y%m%dT%H%M%S")
+            local_until = utc_until + delta
+        except (ValueError, OverflowError):
+            return until.group(0)
+        return until.group(1) + dateTimeToString(local_until)
+
+    return UTC_UNTIL_RE.sub(toLocal, rule)
 
 
 def dateTimeToString(dateTime, convertToUTC=False) -> str:

@@ -100,6 +100,19 @@ class Behavior:
             raise base.VObjectError(f"{obj} is not a Component or Contentline")
 
     @classmethod
+    def conform(cls, obj, transfer_encoding="8bit"):
+        """
+        Make obj conform to this behavior's spec before serializing it with
+        ``conform=True``.  transfer_encoding is serialize()'s ("8bit" or
+        "qp").
+
+        Change what doesn't conform but has a valid equivalent, such as a
+        parameter spelling, and return a function that undoes the changes,
+        so serializing doesn't change obj.  The default changes nothing.
+        """
+        return lambda: None
+
+    @classmethod
     def lineValidate(cls, line, raiseException, complainUnrecognized):
         """Examine a line's parameters and values, return True if valid."""
         return True
@@ -146,9 +159,14 @@ class Behavior:
 
         Default is to call base.defaultSerialize.
 
+        The add_implicit and conform keywords (see base.VBase.serialize)
+        arrive in kwargs; with add_implicit=False, implicit parameters
+        aren't generated.
         """
-
-        cls.generateImplicitParameters(obj)
+        add_implicit = kwargs.pop("add_implicit", True)
+        conform = kwargs.pop("conform", True)
+        if add_implicit:
+            cls.generateImplicitParameters(obj)
         if validate:
             cls.validate(obj, raiseException=True)
 
@@ -159,7 +177,7 @@ class Behavior:
             transformed = obj
             undoTransform = False
 
-        out = base.defaultSerialize(transformed, buf, lineLength)
+        out = base.defaultSerialize(transformed, buf, lineLength, add_implicit=add_implicit, conform=conform)
         if undoTransform:
             obj.transformToNative()
         return out

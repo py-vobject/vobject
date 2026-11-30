@@ -1,10 +1,22 @@
 """Definitions and behavior for vCard 3.0"""
 
 import codecs
+import logging
 
-from . import behavior
-from .base import ContentLine, backslashEscape, basestring, registerBehavior, str_
+from . import behavior, encodings
+from .base import (
+    Component,
+    ContentLine,
+    ValidateError,
+    VObjectError,
+    backslashEscape,
+    basestring,
+    registerBehavior,
+    str_,
+)
 from .icalendar import stringToTextValues
+
+logger = logging.getLogger(__name__)
 
 # ------------------------ vCard structs ---------------------------------------
 
@@ -104,39 +116,92 @@ class Address:
 # ------------------------ Registered Behavior subclasses ----------------------
 
 
+def isVCard21(line):
+    """Return True if line belongs to a vCard 2.1 card."""
+    return getattr(getattr(line, "parentBehavior", None), "versionString", None) == "2.1"
+
+
+def escapeText(line, text, compound=False):
+    """
+    Escape text for writing in line, the way its card's version does it.
+
+    vCard 3.0 escapes backslash, comma, semicolon and line breaks.  vCard
+    2.1 has no comma or line-break escapes (a line break needs
+    QUOTED-PRINTABLE), so it only escapes a backslash, and a semicolon
+    inside a compound value such as N or ADR.
+    """
+    if isVCard21(line):
+        text = text.replace("\\", "\\\\")
+        return text.replace(";", "\\;") if compound else text
+    return backslashEscape(text)
+
+
+def textOf(line):
+    """
+    Return the text of line's value, for checking which characters it has,
+    or None if it's binary (base64, or bytes).
+    """
+    if encodings.transferEncoding(line) == encodings.BASE64 or isinstance(line.value, bytes):
+        return None
+    parts = []
+
+    def walk(value):
+        if isinstance(value, str):
+            parts.append(value)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                walk(item)
+        elif hasattr(value, "__dict__"):
+            for item in vars(value).values():
+                walk(item)
+
+    walk(line.value)
+    return "".join(parts)
+
+
+def isUtf8OrAscii(charset):
+    """Return True if charset names UTF-8 or ASCII (any spelling)."""
+    try:
+        return codecs.lookup(charset).name in ("utf-8", "ascii")
+    except LookupError:
+        return False
+
+
 class VCardTextBehavior(behavior.Behavior):
     """
     Provide backslash escape encoding/decoding for single valued properties.
 
-    TextBehavior also deals with base64 encoding if the ENCODING parameter is
-    explicitly set to BASE64.
+    VCardTextBehavior also deals with base64 values (``ENCODING=b``, or
+    2.1's ``ENCODING=BASE64``).  They decode to bytes, or to text when the
+    property declares a CHARSET and isn't a binary property.
+    Quoted-printable values have already been decoded when the card was
+    read.
     """
 
     allowGroup = True
     base64string = "B"
+    isBinary = False
 
     @classmethod
     def decode(cls, line):
         """
-        Remove backslash escaping from line.valueDecode line, either to remove
-        backslash espacing, or to decode base64 encoding. The content line should
-        contain a ENCODING=b for base64 encoding, but Apple Addressbook seems to
-        export a singleton parameter of 'BASE64', which does not match the 3.0
-        vCard spec. If we encouter that, then we transform the parameter to
-        ENCODING=b
+        Decode line.value: base64-decode it, or remove backslash escaping.
+
+        Any base64 spelling is accepted, including Apple Address Book's bare
+        BASE64 parameter in 3.0 cards.  The parameter is left as it was
+        written; serialize() writes the version's own spelling.
         """
         if line.encoded:
-            if "BASE64" in line.singletonparams:
-                line.singletonparams.remove("BASE64")
-                line.encoding_param = cls.base64string
-            encoding = getattr(line, "encoding_param", None)
-            if encoding:
-                if isinstance(line.value, bytes):
-                    line.value = codecs.decode(line.value, "base64")
-                else:
-                    line.value = codecs.decode(line.value.encode("utf-8"), "base64")
+            if encodings.transferEncoding(line) == encodings.BASE64:
+                line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
+                charset = getattr(line, "charset_param", None)
+                if charset and not cls.isBinary:
+                    try:
+                        line.value = line.value.decode(charset)
+                    except (LookupError, UnicodeDecodeError) as ex:
+                        logger.warning("Keeping %s as bytes: can't decode it as %s: %s", line.name, charset, ex)
             else:
-                line.value = stringToTextValues(line.value)[0]
+                line.value = stringToTextValues(line.value, listSeparator=None)[0]
             line.encoded = False
 
     @classmethod
@@ -145,14 +210,13 @@ class VCardTextBehavior(behavior.Behavior):
         Backslash escape line.value.
         """
         if not line.encoded:
-            encoding = getattr(line, "encoding_param", None)
-            if encoding and encoding.upper() == cls.base64string:
-                if isinstance(line.value, bytes):
-                    line.value = codecs.encode(line.value, "base64").decode("utf-8").replace("\n", "")
-                else:
-                    line.value = codecs.encode(line.value.encode(encoding), "base64").decode("utf-8")
+            if encodings.transferEncoding(line) == encodings.BASE64:
+                value = line.value
+                if not isinstance(value, bytes):
+                    value = value.encode(getattr(line, "charset_param", None) or "utf-8")
+                line.value = encodings.encodeTransfer(value, encodings.BASE64)
             else:
-                line.value = backslashEscape(line.value)
+                line.value = escapeText(line, line.value)
             line.encoded = True
 
 
@@ -171,6 +235,7 @@ class VCard3_0(VCardBehavior):
     versionString = "3.0"
     isComponent = True
     sortFirst = ("version", "prodid", "uid")
+    encodingRules = encodings.VCARD_3_0
     knownChildren = {
         "N": (0, 1, None),  # min, max, behaviorRegistry id
         "FN": (1, None, None),
@@ -181,6 +246,9 @@ class VCard3_0(VCardBehavior):
         "ADR": (0, None, None),
         "ORG": (0, None, None),
         "PHOTO": (0, None, None),
+        "LOGO": (0, None, None),
+        "SOUND": (0, None, None),
+        "KEY": (0, None, None),
         "CATEGORIES": (0, None, None),
         "GEO": (0, None, None),
     }
@@ -196,8 +264,178 @@ class VCard3_0(VCardBehavior):
         if not hasattr(obj, "version"):
             obj.add(ContentLine("VERSION", [], cls.versionString))
 
+    @classmethod
+    def validate(cls, obj, raiseException=False, complainUnrecognized=False):
+        """
+        Also check each property's ENCODING against this version's rules.
+        """
+        if isinstance(obj, Component):
+            for line in obj.lines():
+                for _code, message, _fixable in cls.encodingRules.problems(line):
+                    if raiseException:
+                        raise ValidateError(message, line.lineNumber)
+                    return False
+        return super().validate(obj, raiseException, complainUnrecognized)
+
+    @classmethod
+    def conform(cls, obj, transfer_encoding="8bit"):
+        """
+        Respell each property's ENCODING the way this version writes it.
+        """
+        saved = []
+        for line in obj.lines():
+            conformed = cls.encodingRules.conformed(line)
+            if conformed is None:
+                continue
+            values, singles = conformed
+            saved.append((line, line.params.get("ENCODING"), line.singletonparams))
+            if values is None:
+                line.params.pop("ENCODING", None)
+            else:
+                line.params["ENCODING"] = values
+            line.singletonparams = singles
+
+        def undo():
+            for line, values, singles in saved:
+                if values is None:
+                    line.params.pop("ENCODING", None)
+                else:
+                    line.params["ENCODING"] = values
+                line.singletonparams = singles
+
+        return undo
+
 
 registerBehavior(VCard3_0, default=True)
+
+
+class VCard2_1(VCard3_0):
+    """
+    vCard 2.1 behavior.
+
+    For now, this behaves exactly like vCard 3.0, so 2.1 cards are parsed
+    and serialized as they were before it existed.  Having a separate
+    behavior lets 2.1-specific handling (e.g. CHARSET and ENCODING
+    parameters) be added without affecting 3.0.
+    """
+
+    description = "vCard 2.1, defined in the versit Consortium specification"
+    versionString = "2.1"
+    encodingRules = encodings.VCARD_2_1
+
+    @staticmethod
+    def textProblems(line):
+        """
+        Return (code, message) for a 2.1 text value its ENCODING can't
+        carry, or None: a line break needs QUOTED-PRINTABLE, and non-ASCII
+        text needs 8BIT or QUOTED-PRINTABLE.
+        """
+        text = textOf(line)
+        if not text or encodings.transferEncoding(line) == encodings.QUOTED_PRINTABLE:
+            return None
+        if any(str(v).upper() not in encodings.TRANSFER_ENCODINGS for v in line.params.get("ENCODING", [])):
+            return None  # an unknown encoding is reported by the ENCODING checks
+        if "\n" in text or "\r" in text:
+            return (
+                "line-break-needs-quoted-printable",
+                f"{line.name} has a line break, which vCard 2.1 can only write with ENCODING=QUOTED-PRINTABLE",
+            )
+        labels = [str(v).upper() for v in line.params.get("ENCODING", [])]
+        labels += [p.upper() for p in line.singletonparams]
+        if not text.isascii() and "8BIT" not in labels:
+            return (
+                "non-ascii-needs-8bit",
+                f"{line.name} has non-ASCII text, which vCard 2.1 needs ENCODING=8BIT or QUOTED-PRINTABLE for",
+            )
+        return None
+
+    @classmethod
+    def validate(cls, obj, raiseException=False, complainUnrecognized=False):
+        """
+        Also check that each text value can be carried by its ENCODING.
+        """
+        if isinstance(obj, Component):
+            for line in obj.lines():
+                problem = cls.textProblems(line)
+                if problem is not None:
+                    if raiseException:
+                        raise ValidateError(problem[1], line.lineNumber)
+                    return False
+        return super().validate(obj, raiseException, complainUnrecognized)
+
+    @staticmethod
+    def neededEncoding(line, transfer_encoding):
+        """
+        Return the ENCODING ("QUOTED-PRINTABLE" or "8BIT") line's text needs
+        to be written correctly as a str, or None if it's fine as it is.
+        """
+        text = textOf(line)
+        if not text or encodings.transferEncoding(line) is not None:
+            return None
+        if any(str(v).upper() not in encodings.TRANSFER_ENCODINGS for v in line.params.get("ENCODING", [])):
+            return None  # an unknown encoding: leave it alone
+        newline = "\n" in text or "\r" in text
+        if not newline and text.isascii():
+            return None
+        charset = line.params.get("CHARSET", [None])[0]
+        if newline or transfer_encoding == "qp" or (charset and not isUtf8OrAscii(charset)):
+            return encodings.QUOTED_PRINTABLE
+        labels = [str(v).upper() for v in line.params.get("ENCODING", [])]
+        labels += [p.upper() for p in line.singletonparams]
+        if "8BIT" in labels:
+            return None  # already valid: follow the input
+        return "8BIT"
+
+    @classmethod
+    def conform(cls, obj, transfer_encoding="8bit"):
+        """
+        Also give text values the ENCODING and CHARSET vCard 2.1 needs:
+        QUOTED-PRINTABLE for a line break, for a non-UTF-8 CHARSET (a str
+        result is encoded as UTF-8), or when transfer_encoding is "qp";
+        otherwise 8BIT for non-ASCII text.  CHARSET=UTF-8 is added only to
+        non-ASCII lines without one.
+        """
+        undoSpellings = super().conform(obj, transfer_encoding)
+        saved = []
+        for line in obj.lines():
+            needed = cls.neededEncoding(line, transfer_encoding)
+            if needed is None:
+                continue
+            saved.append((line, {k: list(v) for k, v in line.params.items()}, line.singletonparams))
+            values = [v for v in line.params.get("ENCODING", []) if str(v).upper() not in ("8BIT", "7BIT")]
+            line.params["ENCODING"] = values + [needed]
+            line.singletonparams = [p for p in line.singletonparams if p.upper() not in ("8BIT", "7BIT")]
+            if "CHARSET" not in line.params and not textOf(line).isascii():
+                line.params["CHARSET"] = ["UTF-8"]
+
+        def undo():
+            for line, params, singles in reversed(saved):
+                line.params.clear()
+                line.params.update(params)
+                line.singletonparams = singles
+            undoSpellings()
+
+        return undo
+
+    @classmethod
+    def serialize(cls, obj, buf, lineLength, validate=True, *args, **kwargs):
+        """
+        With conform=False, raise for a value vCard 2.1 can't write as it
+        is in a str: a line break without QUOTED-PRINTABLE, or non-ASCII
+        text in a CHARSET other than UTF-8 without it.
+        """
+        if not kwargs.get("conform", True):
+            for line in obj.lines():
+                if cls.neededEncoding(line, "8bit") == encodings.QUOTED_PRINTABLE:
+                    raise VObjectError(
+                        f"{line.name} can't be written as it is in vCard 2.1: it needs "
+                        "ENCODING=QUOTED-PRINTABLE; serialize with conform=True to add it",
+                        line.lineNumber,
+                    )
+        return super().serialize(obj, buf, lineLength, validate, *args, **kwargs)
+
+
+registerBehavior(VCard2_1)
 
 
 class FN(VCardTextBehavior):
@@ -228,7 +466,36 @@ wacky_apple_photo_serialize = True
 REALLY_LARGE = 1e50
 
 
-class Photo(VCardTextBehavior):
+class VCardBinaryBehavior(VCardTextBehavior):
+    """
+    A property whose base64 value is binary data, so it stays bytes even
+    if the property has a CHARSET parameter.
+    """
+
+    isBinary = True
+
+
+class Logo(VCardBinaryBehavior):
+    name = "LOGO"
+    description = "Logo"
+
+
+class Sound(VCardBinaryBehavior):
+    name = "SOUND"
+    description = "Sound"
+
+
+class Key(VCardBinaryBehavior):
+    name = "KEY"
+    description = "Public key or certificate"
+
+
+registerBehavior(Logo)
+registerBehavior(Sound)
+registerBehavior(Key)
+
+
+class Photo(VCardBinaryBehavior):
     name = "Photo"
     description = "Photograph"
 
@@ -272,19 +539,19 @@ def toList(stringOrList):
     return stringOrList
 
 
-def serializeFields(obj, order=None):
+def serializeFields(obj, order=None, escape=backslashEscape):
     """
     Turn an object's fields into a ';' and ',' seperated string.
 
-    If order is None, obj should be a list, backslash escape each field and
-    return a ';' separated string.
+    If order is None, obj should be a list, escape each field and return a
+    ';' separated string.  escape defaults to vCard 3.0 backslash escaping.
     """
     fields = []
     if order is None:
-        fields = [backslashEscape(val) for val in obj]
+        fields = [escape(val) for val in obj]
     else:
         for field in order:
-            escapedValueList = [backslashEscape(val) for val in toList(getattr(obj, field))]
+            escapedValueList = [escape(val) for val in toList(getattr(obj, field))]
             fields.append(",".join(escapedValueList))
     return ";".join(fields)
 
@@ -317,7 +584,7 @@ class NameBehavior(VCardBehavior):
         Replace the Name in obj.value with a string.
         """
         obj.isNative = False
-        obj.value = serializeFields(obj.value, NAME_ORDER)
+        obj.value = serializeFields(obj.value, NAME_ORDER, lambda v: escapeText(obj, v, compound=True))
         return obj
 
 
@@ -348,7 +615,7 @@ class AddressBehavior(VCardBehavior):
         Replace the Address in obj.value with a string.
         """
         obj.isNative = False
-        obj.value = serializeFields(obj.value, ADDRESS_ORDER)
+        obj.value = serializeFields(obj.value, ADDRESS_ORDER, lambda v: escapeText(obj, v, compound=True))
         return obj
 
 
@@ -381,7 +648,7 @@ class OrgBehavior(VCardBehavior):
         if not obj.isNative:
             return obj
         obj.isNative = False
-        obj.value = serializeFields(obj.value)
+        obj.value = serializeFields(obj.value, escape=lambda v: escapeText(obj, v, compound=True))
         return obj
 
 

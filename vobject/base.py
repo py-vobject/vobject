@@ -1,11 +1,14 @@
 """vobject module for reading vCard and vCalendar files."""
 
-import codecs
+# pylint: disable=too-many-lines
+
 import copy
 import io
 import logging
 import re
 import sys
+
+from . import encodings
 
 # Removed python 2 compatibility code : flake8 fixes
 basestring = (str, bytes)
@@ -206,23 +209,54 @@ class VBase:
     def transformChildrenFromNative(self, clearBehavior=True):
         """Recursively transform native children to vanilla representations."""
 
-    def serialize(self, buf=None, lineLength=75, validate=True, behavior=None, *args, **kwargs):
+    def serialize(
+        self,
+        buf=None,
+        lineLength=75,
+        validate=True,
+        behavior=None,
+        *args,
+        add_implicit=True,
+        conform=True,
+        transfer_encoding="8bit",
+        **kwargs,
+    ):
         """
         Serialize to buf if it exists, otherwise return a string.
 
         Use self.behavior.serialize if behavior exists.
+
+        add_implicit (default True): first add what's implied but missing,
+        such as VERSION, PRODID, or an event's UID and DTSTAMP; they stay.
+        conform (default True): first make what doesn't conform to the spec
+        conform where it has a valid equivalent, such as a vCard ENCODING
+        spelling, undone afterwards; validate then checks the result.  With
+        conform=False, a value the version can't represent as given raises.
+        transfer_encoding (vCard 2.1): "8bit" (default) lets conforming use
+        ENCODING=8BIT for non-ASCII text; "qp" asks for 7-bit-clean output,
+        so it uses QUOTED-PRINTABLE instead.  With add_implicit and conform
+        off and validate=False, what's there is written as it is.
         """
+        if transfer_encoding not in ("8bit", "qp"):
+            raise ValueError(f'transfer_encoding must be "8bit" or "qp", not {transfer_encoding!r}')
+        # Pass the flags only when off, for behaviors that don't take them.
+        flags = {k: False for k, v in (("add_implicit", add_implicit), ("conform", conform)) if not v}
         if not behavior:
             behavior = self.behavior
 
         if behavior:
             if DEBUG:
                 logger.debug("serializing %s with behavior %s", self.name, self.behavior)
-            return behavior.serialize(self, buf, lineLength, validate, *args, **kwargs)
+            undo = behavior.conform(self, transfer_encoding=transfer_encoding) if conform else None
+            try:
+                return behavior.serialize(self, buf, lineLength, validate, *args, **flags, **kwargs)
+            finally:
+                if undo is not None:
+                    undo()
         else:
             if DEBUG:
                 logger.debug("serializing %s without behavior", self.name)
-            return defaultSerialize(self, buf, lineLength)
+            return defaultSerialize(self, buf, lineLength, add_implicit=add_implicit, conform=conform)
 
 
 def toVName(name, stripNum=0, upper=False):
@@ -287,28 +321,6 @@ class ContentLine(VBase):
                 paramlist.extend(x[1:])
 
         list(map(updateTable, params))
-
-        qp = False
-        if "ENCODING" in self.params and "QUOTED-PRINTABLE" in self.params["ENCODING"]:
-            qp = True
-            self.params["ENCODING"].remove("QUOTED-PRINTABLE")
-            if len(self.params["ENCODING"]) == 0:
-                del self.params["ENCODING"]
-        if "QUOTED-PRINTABLE" in self.singletonparams:
-            qp = True
-            self.singletonparams.remove("QUOTED-PRINTABLE")
-        if qp:
-            if "ENCODING" in self.params:
-                self.value = codecs.decode(self.value.encode("utf-8"), "quoted-printable").decode(
-                    self.params["ENCODING"]
-                )
-            else:
-                if "CHARSET" in self.params:
-                    self.value = codecs.decode(self.value.encode("utf-8"), "quoted-printable").decode(
-                        self.params["CHARSET"][0]
-                    )
-                else:
-                    self.value = codecs.decode(self.value.encode("utf-8"), "quoted-printable").decode("utf-8")
 
     @classmethod
     def duplicate(cls, copyit):
@@ -609,6 +621,7 @@ class Component(VBase):
             except (KeyError, AttributeError):
                 obj = ContentLine(objOrName, [], "", group)
             if obj.behavior is None and self.behavior is not None and isinstance(obj, ContentLine):
+                obj.parentBehavior = self.behavior
                 obj.behavior = self.behavior.defaultBehavior
         self.contents.setdefault(obj.name.lower(), []).append(obj)
         return obj
@@ -1012,7 +1025,7 @@ def foldOneLine(outbuf, input_, lineLength=75):
             # fall back on py2 syntax
             outbuf.write(text)
 
-    if len(input_) < lineLength:
+    if len(to_basestring(input_)) < lineLength:
         # Optimize for unfolded line case
         write_to_outbuf(text=input_)
 
@@ -1042,9 +1055,11 @@ def foldOneLine(outbuf, input_, lineLength=75):
     write_to_outbuf(text="\r\n")
 
 
-def defaultSerialize(obj, buf, lineLength):
+def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
     """
     Encode and fold obj and its children, write to buf or return a string.
+
+    add_implicit and conform are passed on to the children's serialize().
     """
     outbuf = buf or io.StringIO()
 
@@ -1057,7 +1072,7 @@ def defaultSerialize(obj, buf, lineLength):
             foldOneLine(outbuf, f"{groupString}BEGIN:{obj.name}", lineLength)
         for child in obj.getSortedChildren():
             # validate is recursive, we only need to validate once
-            child.serialize(outbuf, lineLength, validate=False)
+            child.serialize(outbuf, lineLength, validate=False, add_implicit=add_implicit, conform=conform)
         if obj.useBegin:
             foldOneLine(outbuf, f"{groupString}END:{obj.name}", lineLength)
 
@@ -1083,13 +1098,24 @@ def defaultSerialize(obj, buf, lineLength):
                 s.write(f";{key}={paramstr}")
             except (UnicodeDecodeError, UnicodeEncodeError):
                 s.write(f";{key}={paramstr.encode('utf-8')}")
+        s.write(":")
         try:
-            s.write(f":{obj.value}")
-        except (UnicodeDecodeError, UnicodeEncodeError):
-            s.write(f":{obj.value.encode('utf-8')}")
-        if obj.behavior and not startedEncoded:
-            obj.behavior.decode(obj)
-        foldOneLine(outbuf, s.getvalue(), lineLength)
+            if encodings.transferEncoding(obj) == encodings.QUOTED_PRINTABLE:
+                encoded = encodings.encodeQuotedPrintable(obj, obj.value)
+                encodings.foldQuotedPrintable(outbuf, s.getvalue(), encoded)
+            else:
+                if isinstance(obj.value, str) and ("\n" in obj.value or "\r" in obj.value):
+                    # A raw line break would end the line early, so the rest
+                    # of the value would be read as new properties.
+                    raise VObjectError(f"{obj.name} has a line break that can't be written", obj.lineNumber)
+                try:
+                    s.write(f"{obj.value}")
+                except (UnicodeDecodeError, UnicodeEncodeError):
+                    s.write(f"{obj.value.encode('utf-8')}")
+                foldOneLine(outbuf, s.getvalue(), lineLength)
+        finally:
+            if obj.behavior and not startedEncoded:
+                obj.behavior.decode(obj)
 
     return buf or outbuf.getvalue()
 
@@ -1180,6 +1206,7 @@ def readComponents(
                 if vline.value.upper() == stack.topName():  # START matches END
                     if len(stack) == 1:
                         component = stack.pop()
+                        encodings.decodeQuotedPrintable(component)
                         if versionLine is not None:
                             component.setBehaviorFromVersionLine(versionLine)
                         else:
@@ -1202,7 +1229,9 @@ def readComponents(
                 logger.warning("Top level component was never named")
             elif stack.top().useBegin:
                 raise ParseError(f"Component {stack.topName()} was never closed", n)
-            yield stack.pop()
+            component = stack.pop()
+            encodings.decodeQuotedPrintable(component)
+            yield component
 
     except ParseError as e:
         e.inputs = streamOrString

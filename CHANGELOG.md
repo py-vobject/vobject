@@ -1,6 +1,133 @@
 Python vObject Release Notes
 ============================
 
+vobject 1.0.0 (unreleased)
+--
+* Supports CPython 3.10 or later.
+  * Drops support for Python 2.7 and Python 3.9 and earlier
+* Fix RDATE and EXDATE serialization.
+  * `VALUE` is set from the native values' type, so periods built in code no
+    longer need `VALUE=PERIOD`, and stale `VALUE` parameters are replaced.
+  * Periods keep their timezone, and date-times in different timezones
+    are converted to the first value's timezone instead of being written
+    with the wrong time.
+  * A VTIMEZONE is now added for the timezone of RDATE and EXDATE values
+    set in code.
+  * Mixed value types, or floating date-times mixed with ones in a
+    timezone other than UTC, raise `NativeError` (or `ValidateError` when
+    validating).
+  * `serialize()`, which validates by default, now rejects empty RDATE or
+    EXDATE properties and periods in EXDATE; use `validate=False` to write
+    them anyway.  `readOne(..., validate=True)` rejects them when parsing.
+* The `vobject.vCard()` factory takes an optional `version` parameter,
+  choosing between "2.1" or "3.0" (the default) behaviour.  This is
+  visible: `card.behavior` will now be `VCard3_0` or `VCard2_1`.
+* Fix vCard `ENCODING` handling.
+  * vCard 2.1 properties with `ENCODING=BASE64`, such as most 2.1
+    `PHOTO`s, can be serialized again instead of raising `TypeError`.
+  * `ENCODING=8BIT` and `ENCODING=7BIT` values are read as text, rather
+    than failing to decode as base64.
+  * A text value with `ENCODING=b` is base64-encoded using its `CHARSET`
+    (UTF-8 by default), instead of raising `LookupError`.
+  * A base64 text property with a `CHARSET`, such as
+    `NOTE;ENCODING=BASE64;CHARSET=UTF-8`, is decoded to `str` instead of
+    `bytes`.  Without a `CHARSET`, and for `PHOTO`, `LOGO`, `SOUND` and
+    `KEY`, the value is still `bytes`.
+  * `ENCODING` listed twice, such as `QUOTED-PRINTABLE` and `8BIT`, no
+    longer raises `TypeError`.
+  * Quoted-printable values are now decoded when `readComponents()` or
+    `readOne()` reads the component, not by `ContentLine` itself, and the
+    `ENCODING=QUOTED-PRINTABLE` parameter is kept on the line.  A value
+    that can't be decoded with its `CHARSET` raises `ParseError`.
+  * Quoted-printable properties are written quoted-printable again, in
+    their `CHARSET` (UTF-8 if they have none), with soft line breaks
+    keeping lines to 76 characters.  They used to be written decoded,
+    without their `ENCODING` parameter (and a property built in code with
+    `ENCODING=QUOTED-PRINTABLE` wasn't encoded at all).  A value its
+    `CHARSET` can't encode raises `VObjectError`.  In vCard 3.0, which
+    doesn't allow quoted-printable, `serialize()` still writes the value
+    plain.
+* vCard `ENCODING` parameters are checked and written per version.
+  * `serialize()` writes each version's own spelling: in 3.0,
+    `ENCODING=B`, `ENCODING=BASE64` and Apple's bare `BASE64` are written
+    as `ENCODING=b` (Apple's was written as `ENCODING=B`), and `8BIT`,
+    `7BIT` and quoted-printable are left out; in 2.1, `ENCODING=b` is
+    written as `ENCODING=BASE64`, and a bare `BASE64` is kept instead of
+    being rewritten to `ENCODING=B`.  The card itself isn't changed.
+  * The new `serialize(conform=False)` writes the parameters as they are
+    on the lines instead.
+  * Parsed lines keep Apple's bare `BASE64` parameter as it was written,
+    instead of having it replaced by `ENCODING=B`.
+  * `validate()`, and so `readOne(..., validate=True)` and
+    `serialize(conform=False)`, rejects an `ENCODING` the version doesn't
+    allow, such as `ENCODING=BASE64` in a 3.0 card.  The default
+    `serialize()` checks the conformed card, so such cards still
+    serialize.
+* Lines with multi-byte UTF-8 text are now correctly folded at 75 octets,
+  as RFC 5545/6350 require, instead of 75 characters (#152).
+* `serialize(add_implicit=False)` skips adding what's implied but missing
+  (vCard `VERSION`; iCalendar `PRODID`, `VERSION`, VTIMEZONEs, and
+  components' `UID`, `DTSTAMP` and VALARM `ACTION`/`TRIGGER`).  With
+  `validate=True` the card or calendar is then checked as it is.  With
+  `add_implicit=False, conform=False, validate=False`, it's written as it
+  is.
+* vCard 2.1 text is written the 2.1 way.
+  * Only a backslash is escaped (`\\`), plus `\;` inside compound values
+    such as `N` and `ADR`; commas, semicolons and line breaks aren't
+    escaped as in 3.0 (`\,`, `\n`).
+  * By default (`conform=True`), a value with a line break is written
+    `ENCODING=QUOTED-PRINTABLE`, and non-ASCII text `ENCODING=8BIT`;
+    `CHARSET=UTF-8` is added to non-ASCII values without a `CHARSET`, and a
+    declared `CHARSET` is kept.  Text in a `CHARSET` other than UTF-8 is
+    written quoted-printable, since a `str` result is encoded as UTF-8.
+    Values that are already valid are written as they are.
+  * The new `serialize(transfer_encoding="qp")` asks for 7-bit-clean
+    output: non-ASCII text is written quoted-printable instead of 8BIT.
+  * `validate()` rejects a 2.1 text value with a line break but no
+    quoted-printable, or non-ASCII text without `ENCODING=8BIT` or
+    quoted-printable.  With `conform=False`, a value 2.1 can't write as
+    it is raises `VObjectError`.
+* A property value with a line break that can't be written (it would end
+  the line early, and the rest would be read as new properties) raises
+  `VObjectError` instead of being written.
+* An unescaped comma in a single-valued text property, such as
+  `DESCRIPTION`, `SUMMARY`, `NOTE` or `TITLE`, is now part of the value,
+  instead of cutting it off at the first comma (#128, #55).  vCard 2.1
+  doesn't escape commas, and Outlook doesn't escape them in iCalendar.
+  List properties such as `CATEGORIES`, and structured ones such as `ADR`
+  and `ORG`, still split on unescaped commas.
+
+vobject 0.9.10 released
+--
+29 November 2026
+
+To install, use `pip install vobject`.
+_dateutil_, _pytz_ and _six_ are required.
+Python 2.7 or higher is required.
+
+* Security: limit the nesting of BEGIN/END blocks (default 100,
+  set with `readComponents(..., max_nesting=N)`), so deeply nested input
+  raises `ParseError` rather than crashing.
+* Support RDATE values with `VALUE=PERIOD`, including expanding them in
+  `getrruleset()` (#130).
+* Use the `key` of `zoneinfo` timezones as the TZID, rather than the
+  ambiguous abbreviation (e.g. IST) (#117).
+* Allow a VTIMEZONE with no STANDARD or DAYLIGHT observances, as written
+  by some clients, rather than failing to parse the whole calendar (#150).
+* Include singleton parameters in `repr()`, `str()`, `prettyPrint()`,
+  attribute access and serialization (#126).
+* Fix parsing of folded quoted-printable lines that serialize to
+  whitespace-only lines (#123).
+* Fix line numbers reported in parse errors, and parse a final line with
+  no line terminator correctly (#142).
+* Fix `NameError` for `newFromBehavior` (#77).
+* Give `TimezoneComponent.prettyPrint()` the same default arguments as
+  the base class (#67).
+* Improve the log message for an unknown timezone (#118).
+* Packaging: fix an import error for `VERSION` in some source builds
+  (#121), include the `*.vcf` test files in the sdist, and rename the
+  license file so it's recognized (#127).
+
 vobject 0.9.9 released
 --
 16 December 2024
