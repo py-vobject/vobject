@@ -47,14 +47,14 @@ vobject 1.0.0 (unreleased)
     `7BIT` and quoted-printable are left out; in 2.1, `ENCODING=b` is
     written as `ENCODING=BASE64`, and a bare `BASE64` is kept instead of
     being rewritten to `ENCODING=B`.  The card itself isn't changed.
-  * The new `serialize(correct=False)` writes the parameters as they are
+  * The new `serialize(conform=False)` writes the parameters as they are
     on the lines instead.
   * Parsed lines keep Apple's bare `BASE64` parameter as it was written,
     instead of having it replaced by `ENCODING=B`.
   * `validate()`, and so `readOne(..., validate=True)` and
-    `serialize(correct=False)`, rejects an `ENCODING` the version doesn't
+    `serialize(conform=False)`, rejects an `ENCODING` the version doesn't
     allow, such as `ENCODING=BASE64` in a 3.0 card.  The default
-    `serialize()` checks the corrected card, so such cards still
+    `serialize()` checks the conformed card, so such cards still
     serialize.
 * Lines with multi-byte UTF-8 text are now correctly folded at 75 octets,
   as RFC 5545/6350 require, instead of 75 characters (#152).
@@ -62,9 +62,9 @@ vobject 1.0.0 (unreleased)
   (vCard `VERSION`; iCalendar `PRODID`, `VERSION`, VTIMEZONEs, and
   components' `UID`, `DTSTAMP` and VALARM `ACTION`/`TRIGGER`).  With
   `validate=True` the card or calendar is then checked as it is.  With
-  `add_implicit=False, correct=False, validate=False`, it's written as it
+  `add_implicit=False, conform=False, validate=False`, it's written as it
   is.
-  * `serialize(correct=False)` raises `VObjectError` for a
+  * `serialize(conform=False)` raises `VObjectError` for a
     quoted-printable property, which can't yet be written as it is,
     instead of silently leaving out its `ENCODING` parameter.
 

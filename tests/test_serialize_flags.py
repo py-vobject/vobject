@@ -1,4 +1,4 @@
-"""serialize() add_implicit= and correct= flags."""
+"""serialize() add_implicit= and conform= flags."""
 
 import datetime
 
@@ -78,8 +78,8 @@ EXACT = (
 def test_exact_output():
     """With everything off, a parsed card is written as it is."""
     card = vobject.readOne(EXACT)
-    assert card.serialize(add_implicit=False, correct=False, validate=False) == EXACT
-    assert card.serialize() != EXACT  # corrected: ENCODING=b, no 8BIT
+    assert card.serialize(add_implicit=False, conform=False, validate=False) == EXACT
+    assert card.serialize() != EXACT  # conformed: ENCODING=b, no 8BIT
 
 
 @pytest.mark.parametrize("params", ["ENCODING=QUOTED-PRINTABLE", "QUOTED-PRINTABLE"])
@@ -87,7 +87,7 @@ def test_quoted_printable_cant_be_written_exactly(params):
     card = vobject.readOne(f"BEGIN:VCARD\r\nVERSION:2.1\r\nFN:x\r\nN:x;;;;\r\nNOTE;{params}:a=3Db\r\nEND:VCARD\r\n")
     assert "NOTE:a=b" in card.serialize().split("\r\n")
     with pytest.raises(VObjectError, match="QUOTED-PRINTABLE") as info:
-        card.serialize(correct=False)
+        card.serialize(conform=False)
     assert info.value.lineNumber == 5
 
 
@@ -95,7 +95,7 @@ def test_quoted_printable_in_component_without_behavior():
     component = vobject.readOne("BEGIN:FOO\r\nNOTE;ENCODING=QUOTED-PRINTABLE:a=3Db\r\nEND:FOO\r\n")
     assert component.serialize() == "BEGIN:FOO\r\nNOTE:a=b\r\nEND:FOO\r\n"
     with pytest.raises(VObjectError):
-        component.serialize(correct=False)
+        component.serialize(conform=False)
 
 
 class _OldStyleBehavior(vobject.vcard.VCard3_0):

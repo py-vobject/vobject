@@ -100,12 +100,13 @@ class Behavior:
             raise base.VObjectError(f"{obj} is not a Component or Contentline")
 
     @classmethod
-    def apply_corrections(cls, obj):
+    def conform(cls, obj):
         """
-        Correct obj before serializing it with ``correct=True``.
+        Make obj conform to this behavior's spec before serializing it with
+        ``conform=True``.
 
-        Change what has a valid equivalent in this behavior's spec, such as
-        a parameter spelling, and return a function that undoes the changes,
+        Change what doesn't conform but has a valid equivalent, such as a
+        parameter spelling, and return a function that undoes the changes,
         so serializing doesn't change obj.  The default changes nothing.
         """
         return lambda: None
@@ -157,12 +158,12 @@ class Behavior:
 
         Default is to call base.defaultSerialize.
 
-        The add_implicit and correct keywords (see base.VBase.serialize)
+        The add_implicit and conform keywords (see base.VBase.serialize)
         arrive in kwargs; with add_implicit=False, implicit parameters
         aren't generated.
         """
         add_implicit = kwargs.pop("add_implicit", True)
-        correct = kwargs.pop("correct", True)
+        conform = kwargs.pop("conform", True)
         if add_implicit:
             cls.generateImplicitParameters(obj)
         if validate:
@@ -175,7 +176,7 @@ class Behavior:
             transformed = obj
             undoTransform = False
 
-        out = base.defaultSerialize(transformed, buf, lineLength, add_implicit=add_implicit, correct=correct)
+        out = base.defaultSerialize(transformed, buf, lineLength, add_implicit=add_implicit, conform=conform)
         if undoTransform:
             obj.transformToNative()
         return out

@@ -217,16 +217,16 @@ class VCard3_0(VCardBehavior):
         return super().validate(obj, raiseException, complainUnrecognized)
 
     @classmethod
-    def apply_corrections(cls, obj):
+    def conform(cls, obj):
         """
         Respell each property's ENCODING the way this version writes it.
         """
         saved = []
         for line in obj.lines():
-            corrected = cls.encodingRules.corrected(line)
-            if corrected is None:
+            conformed = cls.encodingRules.conformed(line)
+            if conformed is None:
                 continue
-            values, singles = corrected
+            values, singles = conformed
             saved.append((line, line.params.get("ENCODING"), line.singletonparams))
             if values is None:
                 line.params.pop("ENCODING", None)
