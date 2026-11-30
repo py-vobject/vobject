@@ -71,6 +71,25 @@ vobject 1.0.0 (unreleased)
   `validate=True` the card or calendar is then checked as it is.  With
   `add_implicit=False, conform=False, validate=False`, it's written as it
   is.
+* vCard 2.1 text is written the 2.1 way.
+  * Only a backslash is escaped (`\\`), plus `\;` inside compound values
+    such as `N` and `ADR`; commas, semicolons and line breaks aren't
+    escaped as in 3.0 (`\,`, `\n`).
+  * By default (`conform=True`), a value with a line break is written
+    `ENCODING=QUOTED-PRINTABLE`, and non-ASCII text `ENCODING=8BIT`;
+    `CHARSET=UTF-8` is added to non-ASCII values without a `CHARSET`, and a
+    declared `CHARSET` is kept.  Text in a `CHARSET` other than UTF-8 is
+    written quoted-printable, since a `str` result is encoded as UTF-8.
+    Values that are already valid are written as they are.
+  * The new `serialize(transfer_encoding="qp")` asks for 7-bit-clean
+    output: non-ASCII text is written quoted-printable instead of 8BIT.
+  * `validate()` rejects a 2.1 text value with a line break but no
+    quoted-printable, or non-ASCII text without `ENCODING=8BIT` or
+    quoted-printable.  With `conform=False`, a value 2.1 can't write as
+    it is raises `VObjectError`.
+* A property value with a line break that can't be written (it would end
+  the line early, and the rest would be read as new properties) raises
+  `VObjectError` instead of being written.
 * An unescaped comma in a single-valued text property, such as
   `DESCRIPTION`, `SUMMARY`, `NOTE` or `TITLE`, is now part of the value,
   instead of cutting it off at the first comma (#128, #55).  vCard 2.1

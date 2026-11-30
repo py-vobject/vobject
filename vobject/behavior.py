@@ -100,10 +100,11 @@ class Behavior:
             raise base.VObjectError(f"{obj} is not a Component or Contentline")
 
     @classmethod
-    def conform(cls, obj):
+    def conform(cls, obj, transfer_encoding="8bit"):
         """
         Make obj conform to this behavior's spec before serializing it with
-        ``conform=True``.
+        ``conform=True``.  transfer_encoding is serialize()'s ("8bit" or
+        "qp").
 
         Change what doesn't conform but has a valid equivalent, such as a
         parameter spelling, and return a function that undoes the changes,

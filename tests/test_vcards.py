@@ -160,7 +160,12 @@ def test_2_1_non_base64_encoding_is_text(encoding):
     """
     card = vobject.readOne(_vcard("2.1", f"NOTE;ENCODING={encoding}:Café"))
     assert card.note.value == "Café"
-    assert _lines(card, "NOTE") == [f"NOTE;ENCODING={encoding}:Café"]
+    # Non-ASCII text can't be 7BIT, so conforming makes it 8BIT.
+    expected = "NOTE;ENCODING=8BIT:Café" if encoding == "8BIT" else "NOTE;CHARSET=UTF-8;ENCODING=8BIT:Café"
+    assert _lines(card, "NOTE") == [expected]
+    assert [
+        line for line in card.serialize(conform=False, validate=False).split("\r\n") if line.startswith("NOTE")
+    ] == [f"NOTE;ENCODING={encoding}:Café"]
 
 
 def test_2_1_base64_photo_round_trip():

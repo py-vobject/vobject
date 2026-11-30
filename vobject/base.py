@@ -210,7 +210,16 @@ class VBase:
         """Recursively transform native children to vanilla representations."""
 
     def serialize(
-        self, buf=None, lineLength=75, validate=True, behavior=None, *args, add_implicit=True, conform=True, **kwargs
+        self,
+        buf=None,
+        lineLength=75,
+        validate=True,
+        behavior=None,
+        *args,
+        add_implicit=True,
+        conform=True,
+        transfer_encoding="8bit",
+        **kwargs,
     ):
         """
         Serialize to buf if it exists, otherwise return a string.
@@ -223,9 +232,13 @@ class VBase:
         conform where it has a valid equivalent, such as a vCard ENCODING
         spelling, undone afterwards; validate then checks the result.  With
         conform=False, a value the version can't represent as given raises.
-        With both off and
-        validate=False, what's there is written as it is.
+        transfer_encoding (vCard 2.1): "8bit" (default) lets conforming use
+        ENCODING=8BIT for non-ASCII text; "qp" asks for 7-bit-clean output,
+        so it uses QUOTED-PRINTABLE instead.  With add_implicit and conform
+        off and validate=False, what's there is written as it is.
         """
+        if transfer_encoding not in ("8bit", "qp"):
+            raise ValueError(f'transfer_encoding must be "8bit" or "qp", not {transfer_encoding!r}')
         # Pass the flags only when off, for behaviors that don't take them.
         flags = {k: False for k, v in (("add_implicit", add_implicit), ("conform", conform)) if not v}
         if not behavior:
@@ -234,7 +247,7 @@ class VBase:
         if behavior:
             if DEBUG:
                 logger.debug("serializing %s with behavior %s", self.name, self.behavior)
-            undo = behavior.conform(self) if conform else None
+            undo = behavior.conform(self, transfer_encoding=transfer_encoding) if conform else None
             try:
                 return behavior.serialize(self, buf, lineLength, validate, *args, **flags, **kwargs)
             finally:
@@ -608,6 +621,7 @@ class Component(VBase):
             except (KeyError, AttributeError):
                 obj = ContentLine(objOrName, [], "", group)
             if obj.behavior is None and self.behavior is not None and isinstance(obj, ContentLine):
+                obj.parentBehavior = self.behavior
                 obj.behavior = self.behavior.defaultBehavior
         self.contents.setdefault(obj.name.lower(), []).append(obj)
         return obj
@@ -1090,6 +1104,10 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
                 encoded = encodings.encodeQuotedPrintable(obj, obj.value)
                 encodings.foldQuotedPrintable(outbuf, s.getvalue(), encoded)
             else:
+                if isinstance(obj.value, str) and ("\n" in obj.value or "\r" in obj.value):
+                    # A raw line break would end the line early, so the rest
+                    # of the value would be read as new properties.
+                    raise VObjectError(f"{obj.name} has a line break that can't be written", obj.lineNumber)
                 try:
                     s.write(f"{obj.value}")
                 except (UnicodeDecodeError, UnicodeEncodeError):
