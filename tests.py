@@ -1481,6 +1481,74 @@ class TestIcalendar(unittest.TestCase):
         self.assertEqual(cal.vevent.description.value, u"Hi Laurent,\nYou have been requested to meet")
         self.assertEqual(cal.vevent.categories.value, [u"a", u"b"])
 
+
+class TestValueTypes(unittest.TestCase):
+    """
+    Values whose VALUE parameter isn't TEXT are read and written as they are (#169).
+    """
+
+    @staticmethod
+    def _calendar(*lines):
+        return (
+            u"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n"
+            u"BEGIN:VEVENT\r\nUID:x\r\nDTSTAMP:20261128T160000Z\r\nDTSTART:20261128T173000Z\r\nSUMMARY:t\r\n"
+            + u"".join(line + u"\r\n" for line in lines)
+            + u"END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+
+    @staticmethod
+    def _unfolded(text):
+        if isinstance(text, bytes):
+            text = text.decode("utf-8")
+        return text.replace(u"\r\n ", u"").split(u"\r\n")
+
+    def test_apple_structured_location_round_trips(self):
+        line = (
+            u"X-APPLE-STRUCTURED-LOCATION;VALUE=URI;X-APPLE-RADIUS=70.58;"
+            u"X-TITLE=\"The Pelican Club, 55 St Mary's Place\":geo:52.952588,-1.145"
+        )
+        cal = base.readOne(self._calendar(line))
+        self.assertEqual(cal.vevent.x_apple_structured_location.value, u"geo:52.952588,-1.145")
+        self.assertIn(line, self._unfolded(cal.serialize()))
+
+    def test_icalendar_non_text_value_verbatim(self):
+        cases = [
+            (u"X-LINK;VALUE=URI:https://example.com/?a=1,2;b=3", u"https://example.com/?a=1,2;b=3"),
+            (u"X-LINK;VALUE=uri:http://x/a\\b", u"http://x/a\\b"),
+            (u"X-WHEN;VALUE=DATE-TIME:20261128T173000Z", u"20261128T173000Z"),
+        ]
+        for line, value in cases:
+            cal = base.readOne(self._calendar(line))
+            name = line.split(u";")[0].lower()
+            self.assertEqual(cal.vevent.contents[name][0].value, value)
+            self.assertIn(line, self._unfolded(cal.serialize()))
+
+    def test_icalendar_text_still_escaped(self):
+        for value_param in (u"", u";VALUE=TEXT", u";VALUE=text"):
+            line = u"X-NOTE" + value_param + u":a\\, b\; c"
+            cal = base.readOne(self._calendar(line))
+            self.assertEqual(cal.vevent.x_note.value, u"a, b; c")
+            self.assertIn(line, self._unfolded(cal.serialize()))
+
+    def test_vcard_non_text_value_verbatim(self):
+        cases = [
+            (u"PHOTO;VALUE=uri:http://example.com/p.jpg?a=1,2", u"http://example.com/p.jpg?a=1,2"),
+            (u"X-SOCIAL;VALUE=uri:https://x.example/a,b;c", u"https://x.example/a,b;c"),
+        ]
+        for version in (u"2.1", u"3.0"):
+            for line, value in cases:
+                card = base.readOne(
+                    u"BEGIN:VCARD\r\nVERSION:" + version + u"\r\nFN:x\r\nN:x;;;;\r\n" + line + u"\r\nEND:VCARD\r\n"
+                )
+                self.assertEqual(card.contents[line.split(u";")[0].lower()][0].value, value)
+                self.assertIn(line, self._unfolded(card.serialize()))
+
+    def test_vcard_text_still_escaped(self):
+        card = base.readOne(u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\r\nN:x;;;;\r\nNOTE:a\\, b\r\nEND:VCARD\r\n")
+        self.assertEqual(card.note.value, u"a, b")
+        self.assertIn(u"NOTE:a\\, b", self._unfolded(card.serialize()))
+
+
 class TestChangeTZ(unittest.TestCase):
     """
     Tests for change_tz.change_tz

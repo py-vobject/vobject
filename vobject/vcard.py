@@ -4,7 +4,7 @@ import codecs
 
 from . import behavior
 
-from .base import ContentLine, registerBehavior, backslashEscape, basestring, str_
+from .base import ContentLine, registerBehavior, backslashEscape, basestring, str_, isTextValue
 from .icalendar import stringToTextValues
 
 
@@ -147,7 +147,7 @@ class VCardTextBehavior(behavior.Behavior):
                     line.value = codecs.decode(line.value, "base64")
                 else:
                     line.value = codecs.decode(line.value.encode("utf-8"), "base64")
-            else:
+            elif isTextValue(line):
                 line.value = stringToTextValues(line.value, listSeparator=None)[0]
             line.encoded = False
 
@@ -163,7 +163,7 @@ class VCardTextBehavior(behavior.Behavior):
                 if not isinstance(value, bytes):
                     value = value.encode(getattr(line, 'charset_param', None) or 'utf-8')
                 line.value = codecs.encode(value, "base64").decode("ascii").replace('\n', '')
-            else:
+            elif isTextValue(line):
                 line.value = backslashEscape(line.value)
             line.encoded = True
 

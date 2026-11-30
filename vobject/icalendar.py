@@ -33,7 +33,7 @@ except ImportError:
 from . import behavior
 from .base import (VObjectError, NativeError, ValidateError, ParseError,
                    Component, ContentLine, get_prodid, logger, registerBehavior,
-                   backslashEscape, foldOneLine)
+                   backslashEscape, foldOneLine, isTextValue)
 
 
 # ------------------------------- Constants ------------------------------------
@@ -699,7 +699,7 @@ class TextBehavior(behavior.Behavior):
             encoding = getattr(line, 'encoding_param', None)
             if encoding and encoding.upper() == cls.base64string:
                 line.value = base64.b64decode(line.value)
-            else:
+            elif isTextValue(line):
                 line.value = stringToTextValues(line.value, listSeparator=None)[0]
             line.encoded = False
 
@@ -712,7 +712,7 @@ class TextBehavior(behavior.Behavior):
             encoding = getattr(line, 'encoding_param', None)
             if encoding and encoding.upper() == cls.base64string:
                 line.value = base64.b64encode(line.value.encode('utf-8')).decode('utf-8').replace('\n', '')
-            else:
+            elif isTextValue(line):
                 line.value = backslashEscape(line.value)
             line.encoded = True
 
