@@ -1198,9 +1198,14 @@ class VCalendar2_0(VCalendarComponentBehavior):
 
         Default is to call base.defaultSerialize.
 
+        The add_implicit and correct keywords (see base.VBase.serialize)
+        arrive in kwargs; with add_implicit=False, PRODID, VERSION,
+        VTIMEZONEs and the components' UID and DTSTAMP aren't added.
         """
-
-        cls.generateImplicitParameters(obj)
+        add_implicit = kwargs.pop("add_implicit", True)
+        correct = kwargs.pop("correct", True)
+        if add_implicit:
+            cls.generateImplicitParameters(obj)
         if validate:
             cls.validate(obj, raiseException=True)
         if obj.isNative:
@@ -1246,7 +1251,7 @@ class VCalendar2_0(VCalendarComponentBehavior):
 
         for child in children:
             # validate is recursive, we only need to validate once
-            child.serialize(outbuf, lineLength, validate=False)
+            child.serialize(outbuf, lineLength, validate=False, add_implicit=add_implicit, correct=correct)
         if obj.useBegin:
             foldOneLine(outbuf, f"{groupString}END:{obj.name}", lineLength)
         out = buf or outbuf.getvalue()

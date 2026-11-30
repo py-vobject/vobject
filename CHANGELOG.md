@@ -58,6 +58,15 @@ vobject 1.0.0 (unreleased)
     serialize.
 * Lines with multi-byte UTF-8 text are now correctly folded at 75 octets,
   as RFC 5545/6350 require, instead of 75 characters (#152).
+* `serialize(add_implicit=False)` skips adding what's implied but missing
+  (vCard `VERSION`; iCalendar `PRODID`, `VERSION`, VTIMEZONEs, and
+  components' `UID`, `DTSTAMP` and VALARM `ACTION`/`TRIGGER`).  With
+  `validate=True` the card or calendar is then checked as it is.  With
+  `add_implicit=False, correct=False, validate=False`, it's written as it
+  is.
+  * `serialize(correct=False)` raises `VObjectError` for a
+    quoted-printable property, which can't yet be written as it is,
+    instead of silently leaving out its `ENCODING` parameter.
 
 vobject 0.9.10 released
 --
