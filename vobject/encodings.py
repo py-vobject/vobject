@@ -120,14 +120,14 @@ def checkWritableAsIs(line):
     Raise VObjectError if ``line`` can't be written exactly as it is.
 
     A quoted-printable value is held decoded, and there's no encoder yet,
-    so it can only be written with ``correct=True`` (without the parameter).
+    so it can only be written with ``conform=True`` (without the parameter).
     """
     if transferEncoding(line) == QUOTED_PRINTABLE:
         from .base import VObjectError  # pylint: disable=import-outside-toplevel,cyclic-import
 
         raise VObjectError(
             f"{line.name} has ENCODING=QUOTED-PRINTABLE, which can't be written as it is yet; "
-            "serialize with correct=True to write the value without it",
+            "serialize with conform=True to write the value without it",
             line.lineNumber,
         )
 
@@ -157,7 +157,7 @@ class EncodingRules:
     Which ENCODING spellings a version allows, and what to write instead.
 
     ``allowed`` and ``bare`` are the upper-cased values allowed as
-    ``ENCODING=X`` and as a bare parameter.  When correcting, a base64
+    ``ENCODING=X`` and as a bare parameter.  When conforming, a base64
     spelling that isn't allowed is written as ``ENCODING=<base64>`` (with
     ``always_respell_base64``, every base64 spelling is), and any other
     known spelling that isn't allowed (quoted-printable, whose value is
@@ -184,7 +184,7 @@ class EncodingRules:
         """
         Yield ``(code, message, fixable)`` for each ENCODING spelling on
         ``line`` that this version doesn't allow.  ``fixable`` says whether
-        ``serialize(correct=True)`` writes a valid equivalent.
+        ``serialize(conform=True)`` writes a valid equivalent.
         """
         if len(encodingsNamed(line)) > 1:
             yield ("encoding-conflict", f"{line.name} has conflicting ENCODING parameters", False)
@@ -212,7 +212,7 @@ class EncodingRules:
                     True,
                 )
 
-    def corrected(self, line):
+    def conformed(self, line):
         """
         Return ``(encoding_values, singletonparams)`` to write for ``line``
         instead of its own, or None if it needs no change.
