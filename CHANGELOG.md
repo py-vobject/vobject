@@ -108,6 +108,9 @@ Python 2.7 or higher is required.
 * Security: limit the nesting of BEGIN/END blocks (default 100,
   set with `readComponents(..., max_nesting=N)`), so deeply nested input
   raises `ParseError` rather than crashing.
+* `getrruleset()`: a DATE-valued EXDATE now excludes the occurrence on that
+  day when DTSTART is a DATE-TIME, and a DATE-valued RDATE adds one at
+  DTSTART's time of day, instead of raising `TypeError` (#68).
 * Support RDATE values with `VALUE=PERIOD`, including expanding them in
   `getrruleset()` (#130).
 * Use the `key` of `zoneinfo` timezones as the TZID, rather than the

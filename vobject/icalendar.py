@@ -436,10 +436,19 @@ class RecurringComponent(Component):
             list(map(addfunc, line.value))
         elif type(line.value[0]) is datetime.date:
             for dt in line.value:
-                if line.name.upper() == "EXDATE" and isinstance(dtstart, datetime.datetime):
-                    # An exclusion only takes effect if it equals an
-                    # occurrence, so give a DATE value the time of day and
-                    # time zone that DTSTART (and so every occurrence) has.
+                if isinstance(dtstart, datetime.datetime):
+                    # A DATE value is given DTSTART's time of day and time
+                    # zone, so it can be compared with the (time zone aware)
+                    # occurrences: an EXDATE only takes effect if it equals
+                    # one, and an RDATE must sort with them.
+                    #
+                    # This is a deliberate, narrow choice: only the
+                    # occurrence at DTSTART's time of day is excluded, so
+                    # with FREQ=DAILY;BYHOUR=9,17 and DTSTART at 09:00,
+                    # EXDATE;VALUE=DATE:20260102 removes 09:00 but keeps
+                    # 17:00.  Likewise an RDATE;VALUE=DATE adds a single
+                    # occurrence at DTSTART's time of day.  RFC 5545 does
+                    # not say how a DATE applies to DATE-TIME occurrences.
                     addfunc(datetime.datetime.combine(dt, dtstart.timetz()))
                 else:
                     addfunc(datetime.datetime(dt.year, dt.month, dt.day))
