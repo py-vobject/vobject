@@ -1308,6 +1308,17 @@ def newFromBehavior(name, id_=None):
     return obj
 
 
+def isTextValue(line):
+    """
+    Return True unless line's VALUE parameter names a type other than TEXT.
+
+    Backslash escaping belongs to the TEXT value type only, so a value such
+    as VALUE=URI is read and written as it is, commas and all (#169).
+    """
+    values = line.params.get("VALUE")
+    return not values or str(values[0]).upper() == "TEXT"
+
+
 def backslashEscape(s):
     s = s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")
     return s.replace("\r\n", "\\n").replace("\n", "\\n").replace("\r", "\\n")

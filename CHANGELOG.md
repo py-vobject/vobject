@@ -90,6 +90,12 @@ vobject 1.0.0 (unreleased)
 * A property value with a line break that can't be written (it would end
   the line early, and the rest would be read as new properties) raises
   `VObjectError` instead of being written.
+* A property whose `VALUE` parameter isn't `TEXT`, such as Apple's
+  `X-APPLE-STRUCTURED-LOCATION;VALUE=URI:geo:52.9,-1.1`, is read and
+  written as it is, instead of being treated as text: commas and
+  semicolons are no longer backslash-escaped on output (#169).  This
+  applies to unknown and `X-` properties, and to vCard properties such as
+  `PHOTO;VALUE=uri`.
 * An unescaped comma in a single-valued text property, such as
   `DESCRIPTION`, `SUMMARY`, `NOTE` or `TITLE`, is now part of the value,
   instead of cutting it off at the first comma (#128, #55).  vCard 2.1
