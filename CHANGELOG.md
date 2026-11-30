@@ -102,6 +102,10 @@ vobject 1.0.0 (unreleased)
   doesn't escape commas, and Outlook doesn't escape them in iCalendar.
   List properties such as `CATEGORIES`, and structured ones such as `ADR`
   and `ORG`, still split on unescaped commas.
+* Parsing quoted-printable values folded over many soft line breaks with
+  `allowQP=True` is now linear rather than quadratic in the number of
+  folded lines (#158).  Input whose first line is only whitespace no
+  longer raises `IndexError`.
 
 vobject 0.9.10 released
 --

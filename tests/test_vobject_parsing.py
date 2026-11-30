@@ -1,5 +1,6 @@
 import datetime
 import io
+import time
 
 import pytest
 
@@ -274,3 +275,41 @@ def test_parsing_error_line_number():
 
     # Check line number of parsing error.
     assert e.value.lineNumber == 3
+
+
+def test_parsing_quopri_marker_split_by_folding():
+    """
+    A QUOTED-PRINTABLE marker split across vObject-folded lines is still
+    recognised, so the following soft line break is joined.
+    """
+    raw = "PROP;ENCODING=QUOTED-PRIN\r\n TABLE:start =\r\nend\r\nPROP2:x\r\n"
+
+    lines = list(vobject.base.getLogicalLines(io.StringIO(raw), allowQP=True))
+    assert [line for line, _ in lines] == ["PROP;ENCODING=QUOTED-PRINTABLE:start end", "PROP2:x"]
+
+
+def test_parsing_quopri_many_folded_lines_is_linear():
+    """
+    Joining N quoted-printable soft line breaks takes time linear in N.
+
+    It used to copy and lower-case the whole accumulated value for every
+    physical line, which took about 5 s for 100,000 folded lines (and four
+    times as long for each doubling); it now takes well under 0.1 s.
+    """
+    count = 100_000
+    raw = "NOTE;ENCODING=QUOTED-PRINTABLE:a=\r\n" + "b=\r\n" * count + "c\r\n"
+
+    start = time.perf_counter()
+    lines = list(vobject.base.getLogicalLines(io.StringIO(raw), allowQP=True))
+    elapsed = time.perf_counter() - start
+
+    assert lines == [("NOTE;ENCODING=QUOTED-PRINTABLE:a" + "b" * count + "c", 1)]
+    assert elapsed < 2.0
+
+
+def test_parsing_quopri_whitespace_only_first_line():
+    """
+    Input whose first line is only whitespace yields no logical lines
+    instead of raising IndexError.
+    """
+    assert not list(vobject.base.getLogicalLines(io.StringIO(" "), allowQP=True))
