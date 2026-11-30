@@ -338,3 +338,31 @@ def test_aosp_photo_round_trip():
     photo = card.photo.value
     assert photo.startswith(b"\xff\xd8\xff\xe0") and len(photo) == 150
     assert vobject.readOne(card.serialize()).photo.value == photo
+
+
+@pytest.mark.parametrize("version", ["2.1", "3.0"])
+@pytest.mark.parametrize(
+    "line,value",
+    [
+        ("NOTE:Hi Laurent,\\nsee you, then", "Hi Laurent,\nsee you, then"),
+        ("TITLE:Smith, Jones & Co", "Smith, Jones & Co"),
+        ("NOTE:escaped\\, and not, both", "escaped, and not, both"),
+        (r"NOTE:a\;b\\c", "a;b\\c"),
+        ("X-FOO:one,two", "one,two"),
+    ],
+)
+def test_unescaped_commas_in_single_value(version, line, value):
+    """
+    An unescaped comma in a single-valued text property is part of the
+    value: 2.1 doesn't escape commas, and some 3.0 producers don't either.
+    It used to cut the value off at the first comma.
+    """
+    card = vobject.readOne(_vcard(version, line))
+    assert card.contents[line.split(":")[0].lower()][0].value == value
+
+
+def test_list_and_structured_values_still_split():
+    card = vobject.readOne(_vcard("3.0", "CATEGORIES:a,b\\,c", "ADR:;;1 Main St,Apt 2;Town;;;", "ORG:Org;Unit"))
+    assert card.categories.value == ["a", "b,c"]
+    assert card.adr.value.street == ["1 Main St", "Apt 2"]
+    assert card.org.value == ["Org", "Unit"]

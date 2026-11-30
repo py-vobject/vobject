@@ -140,7 +140,7 @@ class VCardTextBehavior(behavior.Behavior):
                     except (LookupError, UnicodeDecodeError) as ex:
                         logger.warning("Keeping %s as bytes: can't decode it as %s: %s", line.name, charset, ex)
             else:
-                line.value = stringToTextValues(line.value)[0]
+                line.value = stringToTextValues(line.value, listSeparator=None)[0]
             line.encoded = False
 
     @classmethod
