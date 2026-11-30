@@ -71,6 +71,12 @@ vobject 1.0.0 (unreleased)
   `validate=True` the card or calendar is then checked as it is.  With
   `add_implicit=False, conform=False, validate=False`, it's written as it
   is.
+* An unescaped comma in a single-valued text property, such as
+  `DESCRIPTION`, `SUMMARY`, `NOTE` or `TITLE`, is now part of the value,
+  instead of cutting it off at the first comma (#128, #55).  vCard 2.1
+  doesn't escape commas, and Outlook doesn't escape them in iCalendar.
+  List properties such as `CATEGORIES`, and structured ones such as `ADR`
+  and `ORG`, still split on unescaped commas.
 
 vobject 0.9.10 released
 --
