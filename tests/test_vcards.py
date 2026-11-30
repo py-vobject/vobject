@@ -225,14 +225,13 @@ def test_base64_str_value_uses_charset_ebcdic():
 def test_2_1_quoted_printable_decoded_using_charset(line, charset):
     """
     Quoted-printable values are decoded using their CHARSET (UTF-8 by
-    default).  The ENCODING parameter is kept on the line, but the value is
-    written decoded, without it, as before.
+    default), and written quoted-printable again in that CHARSET.
     """
     card = vobject.readOne(_vcard("2.1", line))
     assert card.note.value == ("日本" if charset == "SHIFT_JIS" else "Café")
     assert "QUOTED-PRINTABLE" in card.note.params.get("ENCODING", []) + card.note.singletonparams
-    expected = f"NOTE;CHARSET={charset}:{card.note.value}" if charset else f"NOTE:{card.note.value}"
-    assert _lines(card, "NOTE") == [expected]
+    # 0x7B, the Shift_JIS trail byte of 本, is "{": printable, so written as is.
+    assert _lines(card, "NOTE") == [line.replace("=7B", "{")]
 
 
 def test_2_1_quoted_printable_unknown_property():
@@ -241,7 +240,7 @@ def test_2_1_quoted_printable_unknown_property():
     """
     card = vobject.readOne(_vcard("2.1", "X-FOO;ENCODING=QUOTED-PRINTABLE:x=3Dy"))
     assert card.x_foo.value == "x=y"
-    assert _lines(card, "X-FOO") == ["X-FOO:x=y"]
+    assert _lines(card, "X-FOO") == ["X-FOO;ENCODING=QUOTED-PRINTABLE:x=3Dy"]
 
 
 @pytest.mark.parametrize(
@@ -254,7 +253,8 @@ def test_2_1_encoding_listed_twice(order):
     """
     card = vobject.readOne(_vcard("2.1", f"NOTE;{order};CHARSET=UTF-8:Caf=C3=A9"))
     assert card.note.value == "Café"
-    assert _lines(card, "NOTE") == ["NOTE;CHARSET=UTF-8;ENCODING=8BIT:Café"]
+    encoding = order.replace("ENCODING=", "").replace(";", ",")
+    assert _lines(card, "NOTE") == [f"NOTE;CHARSET=UTF-8;ENCODING={encoding}:Caf=C3=A9"]
 
 
 def test_conflicting_encodings_left_undecoded(caplog):

@@ -37,9 +37,16 @@ vobject 1.0.0 (unreleased)
     longer raises `TypeError`.
   * Quoted-printable values are now decoded when `readComponents()` or
     `readOne()` reads the component, not by `ContentLine` itself, and the
-    `ENCODING=QUOTED-PRINTABLE` parameter is kept on the line.  Values are
-    still written decoded, without that parameter.  A value that can't be
-    decoded with its `CHARSET` raises `ParseError`.
+    `ENCODING=QUOTED-PRINTABLE` parameter is kept on the line.  A value
+    that can't be decoded with its `CHARSET` raises `ParseError`.
+  * Quoted-printable properties are written quoted-printable again, in
+    their `CHARSET` (UTF-8 if they have none), with soft line breaks
+    keeping lines to 76 characters.  They used to be written decoded,
+    without their `ENCODING` parameter (and a property built in code with
+    `ENCODING=QUOTED-PRINTABLE` wasn't encoded at all).  A value its
+    `CHARSET` can't encode raises `VObjectError`.  In vCard 3.0, which
+    doesn't allow quoted-printable, `serialize()` still writes the value
+    plain.
 * vCard `ENCODING` parameters are checked and written per version.
   * `serialize()` writes each version's own spelling: in 3.0,
     `ENCODING=B`, `ENCODING=BASE64` and Apple's bare `BASE64` are written
@@ -64,9 +71,6 @@ vobject 1.0.0 (unreleased)
   `validate=True` the card or calendar is then checked as it is.  With
   `add_implicit=False, conform=False, validate=False`, it's written as it
   is.
-  * `serialize(conform=False)` raises `VObjectError` for a
-    quoted-printable property, which can't yet be written as it is,
-    instead of silently leaving out its `ENCODING` parameter.
 
 vobject 0.9.10 released
 --

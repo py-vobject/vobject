@@ -83,19 +83,29 @@ def test_exact_output():
 
 
 @pytest.mark.parametrize("params", ["ENCODING=QUOTED-PRINTABLE", "QUOTED-PRINTABLE"])
-def test_quoted_printable_cant_be_written_exactly(params):
-    card = vobject.readOne(f"BEGIN:VCARD\r\nVERSION:2.1\r\nFN:x\r\nN:x;;;;\r\nNOTE;{params}:a=3Db\r\nEND:VCARD\r\n")
-    assert "NOTE:a=b" in card.serialize().split("\r\n")
-    with pytest.raises(VObjectError, match="QUOTED-PRINTABLE") as info:
-        card.serialize(conform=False)
+def test_quoted_printable_written_exactly(params):
+    text = f"BEGIN:VCARD\r\nVERSION:2.1\r\nFN:x\r\nN:x;;;;\r\nNOTE;{params}:a=3Db\r\nEND:VCARD\r\n"
+    card = vobject.readOne(text)
+    assert card.serialize() == text
+    assert card.serialize(add_implicit=False, conform=False, validate=False) == text
+
+
+def test_quoted_printable_unencodable_raises():
+    card = vobject.readOne(
+        "BEGIN:VCARD\r\nVERSION:2.1\r\nFN:x\r\nN:x;;;;\r\nNOTE;CHARSET=ISO-8859-1;QUOTED-PRINTABLE:a\r\nEND:VCARD\r\n"
+    )
+    card.note.value = "日本"
+    with pytest.raises(VObjectError, match="Can't encode NOTE as ISO-8859-1") as info:
+        card.serialize()
     assert info.value.lineNumber == 5
+    assert card.note.value == "日本"
 
 
 def test_quoted_printable_in_component_without_behavior():
     component = vobject.readOne("BEGIN:FOO\r\nNOTE;ENCODING=QUOTED-PRINTABLE:a=3Db\r\nEND:FOO\r\n")
-    assert component.serialize() == "BEGIN:FOO\r\nNOTE:a=b\r\nEND:FOO\r\n"
-    with pytest.raises(VObjectError):
-        component.serialize(conform=False)
+    expected = "BEGIN:FOO\r\nNOTE;ENCODING=QUOTED-PRINTABLE:a=3Db\r\nEND:FOO\r\n"
+    assert component.serialize() == expected
+    assert component.serialize(conform=False) == expected
 
 
 class _OldStyleBehavior(vobject.vcard.VCard3_0):

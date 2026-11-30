@@ -34,9 +34,32 @@ def _encode_base64(data):
     return binascii.b2a_base64(data, newline=False)
 
 
+# Printable ASCII, except "=", is written as itself in quoted-printable.
+_QP_LITERAL = frozenset(range(33, 127)) - {ord("=")}
+
+
+def _encode_quoted_printable(data):
+    """
+    Quoted-printable encode ``data``, without soft line breaks.
+
+    Printable ASCII other than ``=`` stays as it is, and so do spaces and
+    tabs, except at the end of the value; everything else, including CR
+    and LF, is written as ``=XX``.  ``foldQuotedPrintable()`` adds the soft
+    line breaks.  (binascii.b2a_qp() isn't used: it adds its own LF-only
+    soft breaks, which can't allow for the property name on the first line.)
+    """
+    last = len(data) - 1
+    out = []
+    for i, byte in enumerate(data):
+        if byte in _QP_LITERAL or (byte in (9, 32) and i != last):
+            out.append(chr(byte))
+        else:
+            out.append(f"={byte:02X}")
+    return "".join(out).encode("ascii")
+
+
 # Each transfer encoding's (decode, encode) functions, bytes to bytes.
-# Quoted-printable has no encoder yet: values are written without it.
-CODECS = {BASE64: (_decode_base64, _encode_base64), QUOTED_PRINTABLE: (binascii.a2b_qp, None)}
+CODECS = {BASE64: (_decode_base64, _encode_base64), QUOTED_PRINTABLE: (binascii.a2b_qp, _encode_quoted_printable)}
 
 # ENCODING parameter values, upper-cased, and the transfer encoding each
 # names; None means the value is used as it is.
@@ -81,16 +104,6 @@ def transferEncoding(line):
     return found[0] if found else None
 
 
-def isWrittenEncoding(value):
-    """
-    Return whether an ENCODING parameter value should be written out.
-
-    Quoted-printable values are decoded when read, and there's no encoder
-    yet, so their value is written decoded and the parameter left out.
-    """
-    return str(value).upper() != QUOTED_PRINTABLE
-
-
 def decodeQuotedPrintable(component):
     """
     Decode the quoted-printable values in a component read from a stream.
@@ -98,9 +111,8 @@ def decodeQuotedPrintable(component):
     This runs once the whole component has been read, for every content
     line in it, whatever its behavior.  The value is turned into text using
     its CHARSET parameter, or UTF-8 if it has none.  The ENCODING parameter
-    is kept on the line, but isn't written when serializing, since the
-    value is written decoded.  A value that can't be decoded raises
-    ParseError.
+    is kept on the line, and the value is encoded again when it's written.
+    A value that can't be decoded raises ParseError.
     """
     for child in component.getChildren():
         if hasattr(child, "contents"):  # a Component
@@ -115,21 +127,45 @@ def decodeQuotedPrintable(component):
                 raise ParseError(f"Can't decode {child.name} as {charset}: {ex}", child.lineNumber) from ex
 
 
-def checkWritableAsIs(line):
+def encodeQuotedPrintable(line, value):
     """
-    Raise VObjectError if ``line`` can't be written exactly as it is.
+    Return ``value`` (the text to write for ``line``, already escaped)
+    quoted-printable encoded in the line's CHARSET, or UTF-8 if it has none.
 
-    A quoted-printable value is held decoded, and there's no encoder yet,
-    so it can only be written with ``conform=True`` (without the parameter).
+    Raises VObjectError if the CHARSET can't encode it.
     """
-    if transferEncoding(line) == QUOTED_PRINTABLE:
+    charset = line.params.get("CHARSET", ["utf-8"])[0]
+    try:
+        data = value if isinstance(value, bytes) else str(value).encode(charset)
+    except (LookupError, UnicodeEncodeError) as ex:
         from .base import VObjectError  # pylint: disable=import-outside-toplevel,cyclic-import
 
-        raise VObjectError(
-            f"{line.name} has ENCODING=QUOTED-PRINTABLE, which can't be written as it is yet; "
-            "serialize with conform=True to write the value without it",
-            line.lineNumber,
-        )
+        raise VObjectError(f"Can't encode {line.name} as {charset}: {ex}", line.lineNumber) from ex
+    return encodeTransfer(data, QUOTED_PRINTABLE)
+
+
+def foldQuotedPrintable(outbuf, header, encoded, lineLength=76):
+    """
+    Write a quoted-printable line, with soft line breaks (``=`` CRLF).
+
+    ``header`` is the property name and parameters up to and including the
+    ``:``; ``encoded`` is the encoded value.  Each physical line is at most
+    ``lineLength`` characters, including the ``=`` of a soft break and the
+    header on the first line.  An ``=XX`` is never split, and continuation
+    lines don't start with a space (it would be part of the value).
+    """
+    outbuf.write(header)
+    used = len(header.encode("utf-8"))
+    i = 0
+    while i < len(encoded):
+        unit = encoded[i : i + 3] if encoded[i] == "=" else encoded[i]
+        if used + len(unit) > lineLength - 1:
+            outbuf.write("=\r\n")
+            used = 0
+        outbuf.write(unit)
+        used += len(unit)
+        i += len(unit)
+    outbuf.write("\r\n")
 
 
 def decodeTransfer(value, encoding):
