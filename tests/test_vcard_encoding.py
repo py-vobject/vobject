@@ -1,4 +1,4 @@
-"""Version-specific ENCODING checking (validate) and output (serialize correct=)."""
+"""Version-specific ENCODING checking (validate) and output (serialize conform=)."""
 
 import pytest
 
@@ -26,7 +26,7 @@ def _state(card):
 
 PHOTO = "aGVsbG8="
 
-# (version, PHOTO params as read, valid?, PHOTO params written with correct=True)
+# (version, PHOTO params as read, valid?, PHOTO params written with conform=True)
 BASE64_SPELLINGS = [
     ("3.0", "ENCODING=b", True, "ENCODING=b"),
     ("3.0", "ENCODING=B", True, "ENCODING=b"),
@@ -64,21 +64,21 @@ def test_base64_spelling_read_strictly(version, params, valid, written):
 
 
 @pytest.mark.parametrize("version,params,valid,written", BASE64_SPELLINGS)
-def test_base64_spelling_corrected(version, params, valid, written):
+def test_base64_spelling_conformed(version, params, valid, written):
     card = vobject.readOne(_vcard(version, f"PHOTO;{params}:{PHOTO}"))
     assert _lines(card, "PHOTO") == [f"PHOTO;{written}:{PHOTO}"]
 
 
 @pytest.mark.parametrize("version,params,valid,written", BASE64_SPELLINGS)
-def test_base64_spelling_not_corrected(version, params, valid, written):
-    """With correct=False the spelling is written as it is."""
+def test_base64_spelling_not_conformed(version, params, valid, written):
+    """With conform=False the spelling is written as it is."""
     card = vobject.readOne(_vcard(version, f"PHOTO;{params}:{PHOTO}"))
-    assert _lines(card, "PHOTO", correct=False, validate=False) == [f"PHOTO;{params}:{PHOTO}"]
+    assert _lines(card, "PHOTO", conform=False, validate=False) == [f"PHOTO;{params}:{PHOTO}"]
     if valid:
-        assert _lines(card, "PHOTO", correct=False) == [f"PHOTO;{params}:{PHOTO}"]
+        assert _lines(card, "PHOTO", conform=False) == [f"PHOTO;{params}:{PHOTO}"]
     else:
         with pytest.raises(ValidateError):
-            card.serialize(correct=False)
+            card.serialize(conform=False)
 
 
 @pytest.mark.parametrize("params", ["ENCODING=8BIT", "ENCODING=7BIT", "8BIT", "7BIT"])
@@ -91,15 +91,15 @@ def test_no_op_encodings(params):
     card = vobject.readOne(_vcard("3.0", f"NOTE;{params}:plain"))
     assert not card.validate()
     assert _lines(card, "NOTE") == ["NOTE:plain"]
-    assert _lines(card, "NOTE", correct=False, validate=False) == [f"NOTE;{params}:plain"]
+    assert _lines(card, "NOTE", conform=False, validate=False) == [f"NOTE;{params}:plain"]
 
 
 @pytest.mark.parametrize("params", ["ENCODING=QUOTED-PRINTABLE", "QUOTED-PRINTABLE"])
 def test_quoted_printable(params):
-    """QP: valid in 2.1, not in 3.0; written decoded, without the parameter."""
+    """QP: valid in 2.1 and written as QP; not valid in 3.0, written plain."""
     card = vobject.readOne(_vcard("2.1", f"NOTE;{params}:a=3Db"))
     assert card.validate()
-    assert _lines(card, "NOTE") == ["NOTE:a=b"]
+    assert _lines(card, "NOTE") == [f"NOTE;{params}:a=3Db"]
 
     card = vobject.readOne(_vcard("3.0", f"NOTE;{params}:a=3Db"))
     with pytest.raises(ValidateError, match="write the value without a transfer encoding"):
@@ -135,7 +135,7 @@ def test_serialize_leaves_card_unchanged(validate):
 
 
 def test_serialize_leaves_card_unchanged_when_check_fails():
-    """The corrections are undone even if validating the result fails."""
+    """The changes are undone even if validating the result fails."""
     card = vobject.readOne(_vcard("3.0", f"PHOTO;BASE64:{PHOTO}", "NOTE;ENCODING=X-FOO:abc"))
     before = _state(card)
     with pytest.raises(ValidateError):
@@ -150,8 +150,8 @@ def test_2_1_bare_base64_round_trips():
     assert card.serialize() == text
 
 
-def test_constructed_3_0_card_corrected():
-    """A card built in code is corrected the same way as a parsed one."""
+def test_constructed_3_0_card_conformed():
+    """A card built in code is conformed the same way as a parsed one."""
     card = vobject.vCard()
     card.add("fn").value = "x"
     card.add("n").value = vobject.vcard.Name(family="x")
@@ -160,11 +160,11 @@ def test_constructed_3_0_card_corrected():
     photo.encoding_param = "BASE64"
     assert not card.validate()
     assert _lines(card, "PHOTO") == [f"PHOTO;ENCODING=b:{PHOTO}"]
-    assert _lines(card, "PHOTO", correct=False, validate=False) == [f"PHOTO;ENCODING=BASE64:{PHOTO}"]
+    assert _lines(card, "PHOTO", conform=False, validate=False) == [f"PHOTO;ENCODING=BASE64:{PHOTO}"]
     assert photo.encoding_param == "BASE64"
 
 
-def test_constructed_2_1_card_corrected():
+def test_constructed_2_1_card_conformed():
     card = vobject.vCard(version="2.1")
     card.add("fn").value = "x"
     card.add("n").value = vobject.vcard.Name(family="x")
@@ -180,7 +180,7 @@ def test_positional_arguments_unchanged():
     assert card.serialize(None, 75, False) == card.serialize(validate=False)
 
 
-def test_content_line_serialize_takes_correct():
-    """A single line has no card version, so there's nothing to correct."""
+def test_content_line_serialize_takes_conform():
+    """A single line has no card version, so there's nothing to conform."""
     line = vobject.readOne(_vcard("3.0", f"PHOTO;BASE64:{PHOTO}")).photo
-    assert line.serialize(correct=True) == line.serialize(correct=False)
+    assert line.serialize(conform=True) == line.serialize(conform=False)

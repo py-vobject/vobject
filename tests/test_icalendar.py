@@ -1104,3 +1104,20 @@ def test_first_transition_multi_not_match():
 
     result = vobject.icalendar.first_transition(dateutil.tz.tzutc(), dts, lambda tz, dt: dt.second == 0)
     assert result == dts[1]
+
+
+def test_unescaped_comma_in_text_property():
+    """
+    Outlook doesn't escape commas in text values; a comma in a
+    single-valued property such as DESCRIPTION is part of the value (#128).
+    """
+    cal = vobject.readOne(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Microsoft Corporation//Outlook MIMEDIR//EN\r\n"
+        "BEGIN:VEVENT\r\nUID:x\r\nDTSTART:20240101T100000Z\r\n"
+        "SUMMARY:Lunch, then meeting\r\n"
+        "DESCRIPTION:Hi Laurent,\\nYou have been requested to meet\r\n"
+        "CATEGORIES:a,b\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+    assert cal.vevent.summary.value == "Lunch, then meeting"
+    assert cal.vevent.description.value == "Hi Laurent,\nYou have been requested to meet"
+    assert cal.vevent.categories.value == ["a", "b"]

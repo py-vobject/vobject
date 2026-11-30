@@ -160,7 +160,12 @@ def test_2_1_non_base64_encoding_is_text(encoding):
     """
     card = vobject.readOne(_vcard("2.1", f"NOTE;ENCODING={encoding}:Café"))
     assert card.note.value == "Café"
-    assert _lines(card, "NOTE") == [f"NOTE;ENCODING={encoding}:Café"]
+    # Non-ASCII text can't be 7BIT, so conforming makes it 8BIT.
+    expected = "NOTE;ENCODING=8BIT:Café" if encoding == "8BIT" else "NOTE;CHARSET=UTF-8;ENCODING=8BIT:Café"
+    assert _lines(card, "NOTE") == [expected]
+    assert [
+        line for line in card.serialize(conform=False, validate=False).split("\r\n") if line.startswith("NOTE")
+    ] == [f"NOTE;ENCODING={encoding}:Café"]
 
 
 def test_2_1_base64_photo_round_trip():
@@ -225,14 +230,13 @@ def test_base64_str_value_uses_charset_ebcdic():
 def test_2_1_quoted_printable_decoded_using_charset(line, charset):
     """
     Quoted-printable values are decoded using their CHARSET (UTF-8 by
-    default).  The ENCODING parameter is kept on the line, but the value is
-    written decoded, without it, as before.
+    default), and written quoted-printable again in that CHARSET.
     """
     card = vobject.readOne(_vcard("2.1", line))
     assert card.note.value == ("日本" if charset == "SHIFT_JIS" else "Café")
     assert "QUOTED-PRINTABLE" in card.note.params.get("ENCODING", []) + card.note.singletonparams
-    expected = f"NOTE;CHARSET={charset}:{card.note.value}" if charset else f"NOTE:{card.note.value}"
-    assert _lines(card, "NOTE") == [expected]
+    # 0x7B, the Shift_JIS trail byte of 本, is "{": printable, so written as is.
+    assert _lines(card, "NOTE") == [line.replace("=7B", "{")]
 
 
 def test_2_1_quoted_printable_unknown_property():
@@ -241,7 +245,7 @@ def test_2_1_quoted_printable_unknown_property():
     """
     card = vobject.readOne(_vcard("2.1", "X-FOO;ENCODING=QUOTED-PRINTABLE:x=3Dy"))
     assert card.x_foo.value == "x=y"
-    assert _lines(card, "X-FOO") == ["X-FOO:x=y"]
+    assert _lines(card, "X-FOO") == ["X-FOO;ENCODING=QUOTED-PRINTABLE:x=3Dy"]
 
 
 @pytest.mark.parametrize(
@@ -254,7 +258,8 @@ def test_2_1_encoding_listed_twice(order):
     """
     card = vobject.readOne(_vcard("2.1", f"NOTE;{order};CHARSET=UTF-8:Caf=C3=A9"))
     assert card.note.value == "Café"
-    assert _lines(card, "NOTE") == ["NOTE;CHARSET=UTF-8;ENCODING=8BIT:Café"]
+    encoding = order.replace("ENCODING=", "").replace(";", ",")
+    assert _lines(card, "NOTE") == [f"NOTE;CHARSET=UTF-8;ENCODING={encoding}:Caf=C3=A9"]
 
 
 def test_conflicting_encodings_left_undecoded(caplog):
@@ -338,3 +343,31 @@ def test_aosp_photo_round_trip():
     photo = card.photo.value
     assert photo.startswith(b"\xff\xd8\xff\xe0") and len(photo) == 150
     assert vobject.readOne(card.serialize()).photo.value == photo
+
+
+@pytest.mark.parametrize("version", ["2.1", "3.0"])
+@pytest.mark.parametrize(
+    "line,value",
+    [
+        ("NOTE:Hi Laurent,\\nsee you, then", "Hi Laurent,\nsee you, then"),
+        ("TITLE:Smith, Jones & Co", "Smith, Jones & Co"),
+        ("NOTE:escaped\\, and not, both", "escaped, and not, both"),
+        (r"NOTE:a\;b\\c", "a;b\\c"),
+        ("X-FOO:one,two", "one,two"),
+    ],
+)
+def test_unescaped_commas_in_single_value(version, line, value):
+    """
+    An unescaped comma in a single-valued text property is part of the
+    value: 2.1 doesn't escape commas, and some 3.0 producers don't either.
+    It used to cut the value off at the first comma.
+    """
+    card = vobject.readOne(_vcard(version, line))
+    assert card.contents[line.split(":")[0].lower()][0].value == value
+
+
+def test_list_and_structured_values_still_split():
+    card = vobject.readOne(_vcard("3.0", "CATEGORIES:a,b\\,c", "ADR:;;1 Main St,Apt 2;Town;;;", "ORG:Org;Unit"))
+    assert card.categories.value == ["a", "b,c"]
+    assert card.adr.value.street == ["1 Main St", "Apt 2"]
+    assert card.org.value == ["Org", "Unit"]

@@ -1,5 +1,7 @@
 """vobject module for reading vCard and vCalendar files."""
 
+# pylint: disable=too-many-lines
+
 import copy
 import io
 import logging
@@ -208,34 +210,54 @@ class VBase:
     def transformChildrenFromNative(self, clearBehavior=True):
         """Recursively transform native children to vanilla representations."""
 
-    def serialize(self, buf=None, lineLength=75, validate=True, behavior=None, *args, correct=True, **kwargs):
+    def serialize(
+        self,
+        buf=None,
+        lineLength=75,
+        validate=True,
+        behavior=None,
+        *args,
+        add_implicit=True,
+        conform=True,
+        transfer_encoding="8bit",
+        **kwargs,
+    ):
         """
         Serialize to buf if it exists, otherwise return a string.
 
         Use self.behavior.serialize if behavior exists.
 
-        With correct (the default), first correct what has a valid
-        equivalent in the behavior's spec, such as a vCard ENCODING
-        spelling; this is undone afterwards, so self isn't changed, and
-        validate checks the corrected result.  With correct=False, write
-        what's there.
+        add_implicit (default True): first add what's implied but missing,
+        such as VERSION, PRODID, or an event's UID and DTSTAMP; they stay.
+        conform (default True): first make what doesn't conform to the spec
+        conform where it has a valid equivalent, such as a vCard ENCODING
+        spelling, undone afterwards; validate then checks the result.  With
+        conform=False, a value the version can't represent as given raises.
+        transfer_encoding (vCard 2.1): "8bit" (default) lets conforming use
+        ENCODING=8BIT for non-ASCII text; "qp" asks for 7-bit-clean output,
+        so it uses QUOTED-PRINTABLE instead.  With add_implicit and conform
+        off and validate=False, what's there is written as it is.
         """
+        if transfer_encoding not in ("8bit", "qp"):
+            raise ValueError(f'transfer_encoding must be "8bit" or "qp", not {transfer_encoding!r}')
+        # Pass the flags only when off, for behaviors that don't take them.
+        flags = {k: False for k, v in (("add_implicit", add_implicit), ("conform", conform)) if not v}
         if not behavior:
             behavior = self.behavior
 
         if behavior:
             if DEBUG:
                 logger.debug("serializing %s with behavior %s", self.name, self.behavior)
-            undo = behavior.apply_corrections(self) if correct else None
+            undo = behavior.conform(self, transfer_encoding=transfer_encoding) if conform else None
             try:
-                return behavior.serialize(self, buf, lineLength, validate, *args, **kwargs)
+                return behavior.serialize(self, buf, lineLength, validate, *args, **flags, **kwargs)
             finally:
                 if undo is not None:
                     undo()
         else:
             if DEBUG:
                 logger.debug("serializing %s without behavior", self.name)
-            return defaultSerialize(self, buf, lineLength)
+            return defaultSerialize(self, buf, lineLength, add_implicit=add_implicit, conform=conform)
 
 
 def toVName(name, stripNum=0, upper=False):
@@ -600,6 +622,7 @@ class Component(VBase):
             except (KeyError, AttributeError):
                 obj = ContentLine(objOrName, [], "", group)
             if obj.behavior is None and self.behavior is not None and isinstance(obj, ContentLine):
+                obj.parentBehavior = self.behavior
                 obj.behavior = self.behavior.defaultBehavior
         self.contents.setdefault(obj.name.lower(), []).append(obj)
         return obj
@@ -1001,7 +1024,7 @@ def foldOneLine(outbuf, input_, lineLength=75):
             # fall back on py2 syntax
             outbuf.write(text)
 
-    if len(input_) < lineLength:
+    if len(to_basestring(input_)) < lineLength:
         # Optimize for unfolded line case
         write_to_outbuf(text=input_)
 
@@ -1031,9 +1054,11 @@ def foldOneLine(outbuf, input_, lineLength=75):
     write_to_outbuf(text="\r\n")
 
 
-def defaultSerialize(obj, buf, lineLength):
+def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
     """
     Encode and fold obj and its children, write to buf or return a string.
+
+    add_implicit and conform are passed on to the children's serialize().
     """
     outbuf = buf or io.StringIO()
 
@@ -1046,7 +1071,7 @@ def defaultSerialize(obj, buf, lineLength):
             foldOneLine(outbuf, f"{groupString}BEGIN:{obj.name}", lineLength)
         for child in obj.getSortedChildren():
             # validate is recursive, we only need to validate once
-            child.serialize(outbuf, lineLength, validate=False)
+            child.serialize(outbuf, lineLength, validate=False, add_implicit=add_implicit, conform=conform)
         if obj.useBegin:
             foldOneLine(outbuf, f"{groupString}END:{obj.name}", lineLength)
 
@@ -1061,31 +1086,35 @@ def defaultSerialize(obj, buf, lineLength):
             s.write(obj.group + ".")
         s.write(str_(obj.name.upper()))
         for param in obj.singletonparams:
-            if not encodings.isWrittenEncoding(param):
-                continue
             try:
                 s.write(f";{param}")
             except (UnicodeDecodeError, UnicodeEncodeError):
                 s.write(f";{param.encode('utf-8')}")
         keys = sorted(obj.params.keys())
         for key in keys:
-            values = obj.params[key]
-            if key == "ENCODING":
-                values = [v for v in values if encodings.isWrittenEncoding(v)]
-                if not values:
-                    continue
-            paramstr = ",".join(dquoteEscape(p) for p in values)
+            paramstr = ",".join(dquoteEscape(p) for p in obj.params[key])
             try:
                 s.write(f";{key}={paramstr}")
             except (UnicodeDecodeError, UnicodeEncodeError):
                 s.write(f";{key}={paramstr.encode('utf-8')}")
+        s.write(":")
         try:
-            s.write(f":{obj.value}")
-        except (UnicodeDecodeError, UnicodeEncodeError):
-            s.write(f":{obj.value.encode('utf-8')}")
-        if obj.behavior and not startedEncoded:
-            obj.behavior.decode(obj)
-        foldOneLine(outbuf, s.getvalue(), lineLength)
+            if encodings.transferEncoding(obj) == encodings.QUOTED_PRINTABLE:
+                encoded = encodings.encodeQuotedPrintable(obj, obj.value)
+                encodings.foldQuotedPrintable(outbuf, s.getvalue(), encoded)
+            else:
+                if isinstance(obj.value, str) and ("\n" in obj.value or "\r" in obj.value):
+                    # A raw line break would end the line early, so the rest
+                    # of the value would be read as new properties.
+                    raise VObjectError(f"{obj.name} has a line break that can't be written", obj.lineNumber)
+                try:
+                    s.write(f"{obj.value}")
+                except (UnicodeDecodeError, UnicodeEncodeError):
+                    s.write(f"{obj.value.encode('utf-8')}")
+                foldOneLine(outbuf, s.getvalue(), lineLength)
+        finally:
+            if obj.behavior and not startedEncoded:
+                obj.behavior.decode(obj)
 
     return buf or outbuf.getvalue()
 
@@ -1276,6 +1305,17 @@ def newFromBehavior(name, id_=None):
     obj.behavior = behavior
     obj.isNative = False
     return obj
+
+
+def isTextValue(line):
+    """
+    Return True unless line's VALUE parameter names a type other than TEXT.
+
+    Backslash escaping belongs to the TEXT value type only, so a value such
+    as VALUE=URI is read and written as it is, commas and all (#169).
+    """
+    values = line.params.get("VALUE")
+    return not values or str(values[0]).upper() == "TEXT"
 
 
 def backslashEscape(s):

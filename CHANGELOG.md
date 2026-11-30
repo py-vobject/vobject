@@ -37,9 +37,16 @@ vobject 1.0.0 (unreleased)
     longer raises `TypeError`.
   * Quoted-printable values are now decoded when `readComponents()` or
     `readOne()` reads the component, not by `ContentLine` itself, and the
-    `ENCODING=QUOTED-PRINTABLE` parameter is kept on the line.  Values are
-    still written decoded, without that parameter.  A value that can't be
-    decoded with its `CHARSET` raises `ParseError`.
+    `ENCODING=QUOTED-PRINTABLE` parameter is kept on the line.  A value
+    that can't be decoded with its `CHARSET` raises `ParseError`.
+  * Quoted-printable properties are written quoted-printable again, in
+    their `CHARSET` (UTF-8 if they have none), with soft line breaks
+    keeping lines to 76 characters.  They used to be written decoded,
+    without their `ENCODING` parameter (and a property built in code with
+    `ENCODING=QUOTED-PRINTABLE` wasn't encoded at all).  A value its
+    `CHARSET` can't encode raises `VObjectError`.  In vCard 3.0, which
+    doesn't allow quoted-printable, `serialize()` still writes the value
+    plain.
 * vCard `ENCODING` parameters are checked and written per version.
   * `serialize()` writes each version's own spelling: in 3.0,
     `ENCODING=B`, `ENCODING=BASE64` and Apple's bare `BASE64` are written
@@ -47,15 +54,54 @@ vobject 1.0.0 (unreleased)
     `7BIT` and quoted-printable are left out; in 2.1, `ENCODING=b` is
     written as `ENCODING=BASE64`, and a bare `BASE64` is kept instead of
     being rewritten to `ENCODING=B`.  The card itself isn't changed.
-  * The new `serialize(correct=False)` writes the parameters as they are
+  * The new `serialize(conform=False)` writes the parameters as they are
     on the lines instead.
   * Parsed lines keep Apple's bare `BASE64` parameter as it was written,
     instead of having it replaced by `ENCODING=B`.
   * `validate()`, and so `readOne(..., validate=True)` and
-    `serialize(correct=False)`, rejects an `ENCODING` the version doesn't
+    `serialize(conform=False)`, rejects an `ENCODING` the version doesn't
     allow, such as `ENCODING=BASE64` in a 3.0 card.  The default
-    `serialize()` checks the corrected card, so such cards still
+    `serialize()` checks the conformed card, so such cards still
     serialize.
+* Lines with multi-byte UTF-8 text are now correctly folded at 75 octets,
+  as RFC 5545/6350 require, instead of 75 characters (#152).
+* `serialize(add_implicit=False)` skips adding what's implied but missing
+  (vCard `VERSION`; iCalendar `PRODID`, `VERSION`, VTIMEZONEs, and
+  components' `UID`, `DTSTAMP` and VALARM `ACTION`/`TRIGGER`).  With
+  `validate=True` the card or calendar is then checked as it is.  With
+  `add_implicit=False, conform=False, validate=False`, it's written as it
+  is.
+* vCard 2.1 text is written the 2.1 way.
+  * Only a backslash is escaped (`\\`), plus `\;` inside compound values
+    such as `N` and `ADR`; commas, semicolons and line breaks aren't
+    escaped as in 3.0 (`\,`, `\n`).
+  * By default (`conform=True`), a value with a line break is written
+    `ENCODING=QUOTED-PRINTABLE`, and non-ASCII text `ENCODING=8BIT`;
+    `CHARSET=UTF-8` is added to non-ASCII values without a `CHARSET`, and a
+    declared `CHARSET` is kept.  Text in a `CHARSET` other than UTF-8 is
+    written quoted-printable, since a `str` result is encoded as UTF-8.
+    Values that are already valid are written as they are.
+  * The new `serialize(transfer_encoding="qp")` asks for 7-bit-clean
+    output: non-ASCII text is written quoted-printable instead of 8BIT.
+  * `validate()` rejects a 2.1 text value with a line break but no
+    quoted-printable, or non-ASCII text without `ENCODING=8BIT` or
+    quoted-printable.  With `conform=False`, a value 2.1 can't write as
+    it is raises `VObjectError`.
+* A property value with a line break that can't be written (it would end
+  the line early, and the rest would be read as new properties) raises
+  `VObjectError` instead of being written.
+* A property whose `VALUE` parameter isn't `TEXT`, such as Apple's
+  `X-APPLE-STRUCTURED-LOCATION;VALUE=URI:geo:52.9,-1.1`, is read and
+  written as it is, instead of being treated as text: commas and
+  semicolons are no longer backslash-escaped on output (#169).  This
+  applies to unknown and `X-` properties, and to vCard properties such as
+  `PHOTO;VALUE=uri`.
+* An unescaped comma in a single-valued text property, such as
+  `DESCRIPTION`, `SUMMARY`, `NOTE` or `TITLE`, is now part of the value,
+  instead of cutting it off at the first comma (#128, #55).  vCard 2.1
+  doesn't escape commas, and Outlook doesn't escape them in iCalendar.
+  List properties such as `CATEGORIES`, and structured ones such as `ADR`
+  and `ORG`, still split on unescaped commas.
 * Parsing quoted-printable values folded over many soft line breaks with
   `allowQP=True` is now linear rather than quadratic in the number of
   folded lines (#158).  Input whose first line is only whitespace no

@@ -39,6 +39,7 @@ from .base import (
     backslashEscape,
     foldOneLine,
     get_product_id,
+    isTextValue,
     logger,
     registerBehavior,
 )
@@ -718,8 +719,8 @@ class TextBehavior(behavior.Behavior):
         if line.encoded:
             if encodings.transferEncoding(line) == encodings.BASE64:
                 line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
-            else:
-                line.value = stringToTextValues(line.value)[0]
+            elif isTextValue(line):
+                line.value = stringToTextValues(line.value, listSeparator=None)[0]
             line.encoded = False
 
     @classmethod
@@ -731,7 +732,7 @@ class TextBehavior(behavior.Behavior):
             if encodings.transferEncoding(line) == encodings.BASE64:
                 value = line.value if isinstance(line.value, bytes) else line.value.encode("utf-8")
                 line.value = encodings.encodeTransfer(value, encodings.BASE64)
-            else:
+            elif isTextValue(line):
                 line.value = backslashEscape(line.value)
             line.encoded = True
 
@@ -1198,9 +1199,14 @@ class VCalendar2_0(VCalendarComponentBehavior):
 
         Default is to call base.defaultSerialize.
 
+        The add_implicit and conform keywords (see base.VBase.serialize)
+        arrive in kwargs; with add_implicit=False, PRODID, VERSION,
+        VTIMEZONEs and the components' UID and DTSTAMP aren't added.
         """
-
-        cls.generateImplicitParameters(obj)
+        add_implicit = kwargs.pop("add_implicit", True)
+        conform = kwargs.pop("conform", True)
+        if add_implicit:
+            cls.generateImplicitParameters(obj)
         if validate:
             cls.validate(obj, raiseException=True)
         if obj.isNative:
@@ -1246,7 +1252,7 @@ class VCalendar2_0(VCalendarComponentBehavior):
 
         for child in children:
             # validate is recursive, we only need to validate once
-            child.serialize(outbuf, lineLength, validate=False)
+            child.serialize(outbuf, lineLength, validate=False, add_implicit=add_implicit, conform=conform)
         if obj.useBegin:
             foldOneLine(outbuf, f"{groupString}END:{obj.name}", lineLength)
         out = buf or outbuf.getvalue()
