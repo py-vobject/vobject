@@ -123,15 +123,7 @@ def test_vcard_factory_unsupported_version(version):
         vobject.vCard(version)
 
 
-@pytest.mark.parametrize(
-    ("version", "behavior"),
-    [
-        ("2.1", "VCard2_1"),
-        ("3.0", "VCard3_0"),
-        # No 4.0 behavior yet: parsed as 3.0, as before.
-        ("4.0", "VCard3_0"),
-    ],
-)
+@pytest.mark.parametrize(("version", "behavior"), [("2.1", "VCard2_1"), ("3.0", "VCard3_0"), ("4.0", "VCard4_0")])
 def test_parsed_vcard_behavior(version, behavior):
     """
     Parsing picks the vCard behavior from the VERSION line.

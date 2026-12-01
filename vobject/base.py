@@ -1477,6 +1477,8 @@ def readComponents(
                             behavior = getBehavior(component.name)
                             if behavior:
                                 component.setBehavior(behavior)
+                        if component.behavior is not None:
+                            component.behavior.after_read(component)
                         if validate:
                             component.validate(raiseException=True)
                         if transform:

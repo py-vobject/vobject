@@ -289,6 +289,16 @@ class VCard3_0(VCardBehavior):
                     return False
         return super().validate(obj, raiseException, complainUnrecognized)
 
+    @staticmethod
+    def typesOf(line):
+        """The line's TYPE values, lower-cased (internal, for later steps)."""
+        return _typeValues(line)
+
+    @staticmethod
+    def preferenceOf(line):
+        """1 if the line has TYPE=pref, else None (internal, for later steps)."""
+        return _preferenceOf(_typeValues(line))
+
     @classmethod
     def conform(cls, obj, transfer_encoding="8bit", output="str", charset=None):
         """
@@ -337,6 +347,20 @@ class VCard2_1(VCard3_0):
 
     description = "vCard 2.1, defined in the versit Consortium specification"
     versionString = "2.1"
+
+    @staticmethod
+    def typesOf(line):
+        """
+        The line's types, lower-cased: TYPE values and bare known types such
+        as WORK or CELL (internal, for later steps).
+        """
+        return _typesOf21(line)
+
+    @staticmethod
+    def preferenceOf(line):
+        """1 if the line has PREF (bare or as a TYPE), else None (internal)."""
+        return _preferenceOf(_typesOf21(line))
+
     encodingRules = encodings.VCARD_2_1
     charsetParameterAllowed = True
 
@@ -471,6 +495,132 @@ class VCard2_1(VCard3_0):
 
 
 registerBehavior(VCard2_1)
+
+
+# vCard 2.1's known bare parameter values that are types ("knowntype").
+VCARD_2_1_TYPES = frozenset(
+    """DOM INTL POSTAL PARCEL HOME WORK PREF VOICE FAX MSG CELL PAGER BBS MODEM CAR ISDN VIDEO AOL
+    APPLELINK ATTMAIL CIS EWORLD INTERNET IBMMAIL MCIMAIL POWERSHARE PRODIGY TLX X400 GIF CGM WMF
+    BMP MET PMB DIB PICT TIFF PDF PS JPEG QTIME MPEG MPEG2 AVI WAVE AIFF PCM X509 PGP""".split()
+)
+
+# vCard 4.0 parameters whose values are comma-separated lists (RFC 6350).
+VCARD_4_0_LIST_PARAMETERS = ("TYPE", "PID", "SORT-AS")
+
+
+def _typeValues(line):
+    """The line's TYPE values, lower-cased, with commas inside values split."""
+    return {
+        part.strip().lower() for value in line.params.get("TYPE", []) for part in str(value).split(",") if part.strip()
+    }
+
+
+def _typesOf21(line):
+    return _typeValues(line) | {p.lower() for p in line.singletonparams if p.upper() in VCARD_2_1_TYPES}
+
+
+def _preferenceOf(types):
+    return 1 if "pref" in types else None
+
+
+class VCard4_0(VCard3_0):
+    """
+    vCard 4.0 behavior (RFC 6350).
+
+    For now this is vCard 3.0 behavior plus what's specific to 4.0 so far:
+    list parameters (TYPE, PID, SORT-AS) are split into values however they
+    were quoted, and written bare; instances sharing an ALTID count as one
+    toward cardinality.  vCard 4.0's own properties, URI values and
+    escaping come later.
+    """
+
+    description = "vCard 4.0, defined in RFC 6350"
+    versionString = "4.0"
+
+    @staticmethod
+    def _splitListParameters(line):
+        """
+        Return line.params with TYPE, PID and SORT-AS values split on
+        commas (RFC 6350's examples quote a whole list, e.g.
+        TYPE="work,voice"), or None if nothing needs splitting.
+        """
+        changed = False
+        params = dict(line.params)
+        for name in VCARD_4_0_LIST_PARAMETERS:
+            values = line.params.get(name)
+            if values and any("," in str(v) for v in values):
+                params[name] = [part for v in values for part in str(v).split(",")]
+                changed = True
+        return params if changed else None
+
+    @classmethod
+    def after_read(cls, obj):
+        """Split list parameter values (see _splitListParameters())."""
+        for line in obj.lines():
+            params = cls._splitListParameters(line)
+            if params is not None:
+                line.params = params
+
+    @classmethod
+    def conform(cls, obj, transfer_encoding="8bit", output="str", charset=None):
+        """
+        Also split list parameter values given with commas in one value (as
+        built in code), so they're written bare: TYPE=work,voice.
+        """
+        undoParent = super().conform(obj, transfer_encoding, output, charset)
+        saved = []
+        for line in obj.lines():
+            params = cls._splitListParameters(line)
+            if params is not None:
+                saved.append((line, line.params))
+                line.params = params
+
+        def undo():
+            for line, params in reversed(saved):
+                line.params = params
+            undoParent()
+
+        return undo
+
+    @classmethod
+    def cardinalityKey(cls, child):
+        """
+        Instances with the same name and ALTID are alternative
+        representations of one property and count as one (RFC 6350 5.4);
+        instances without ALTID count separately.
+        """
+        if not hasattr(child, "params"):
+            return id(child)
+        altid = child.params.get("ALTID")
+        if altid is None:
+            if "ALTID" not in (p.upper() for p in child.singletonparams):
+                return id(child)
+            altid = [""]  # "ALTID=" with no value is read as a bare parameter
+        return (child.name.upper(), ",".join(str(v) for v in altid))
+
+    @staticmethod
+    def typesOf(line):
+        """The line's TYPE values, lower-cased (internal, for later steps)."""
+        return _typeValues(line)
+
+    @staticmethod
+    def preferenceOf(line):
+        """
+        The line's preference, 1 (most preferred) to 100, from PREF, or
+        None.  (Internal, for later steps.)  A 3.0-style TYPE=pref counts
+        as 1 when there's no PREF.
+        """
+        for value in line.params.get("PREF", []):
+            try:
+                preference = int(str(value).strip())
+            except ValueError:
+                continue
+            if 1 <= preference <= 100:
+                return preference
+        return _preferenceOf(_typeValues(line))
+
+
+registerBehavior(VCard4_0)
 
 
 class FN(VCardTextBehavior):

@@ -106,6 +106,16 @@ vobject 1.0.0 (unreleased)
   now excludes the occurrence on that day, and a DATE-valued RDATE
   adds one at DTSTART's time of day (it used to add midnight or raise
   `TypeError` when DTSTART had a timezone) (#68).
+* vCard 4.0 cards (`VERSION:4.0`) get their own `VCard4_0` behavior, so
+  `card.behavior` is `VCard4_0` rather than `VCard3_0`.  For now it
+  behaves like 3.0, except:
+  * `TYPE`, `PID` and `SORT-AS` values are lists, however they're quoted:
+    `TYPE="work,voice"` (as in RFC 6350's examples), `TYPE=work,voice`
+    and `TYPE=work;TYPE=voice` all give `["work", "voice"]`, and they're
+    written as `TYPE=work,voice`.
+  * Properties sharing an `ALTID` (alternative representations, such as
+    translations) count as one toward cardinality, so two `N;ALTID=1`
+    lines in different languages validate (RFC 6350 section 5.4).
 * `ORG` components are single text values, as in every vCard version: a
   comma in a component is part of the text, so `ORG:Acme, Inc;Sales`
   reads as `["Acme, Inc", "Sales"]` and can be serialized, instead of
