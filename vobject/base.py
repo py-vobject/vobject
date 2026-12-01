@@ -1036,9 +1036,15 @@ def textLineToContentLine(text, n=None):
 def dquoteEscape(param):
     """
     Return param, or "param" if ',' or ';' or ':' is in param.
+
+    A double quote or a line break can't be written in a parameter value,
+    so either raises.  (A line break used to be written as it was, which
+    broke the line, and let the value add properties of its own.)
     """
     if param.find('"') >= 0:
         raise VObjectError("Double quotes aren't allowed in parameter values.")
+    if "\n" in param or "\r" in param:
+        raise VObjectError("Line breaks aren't allowed in parameter values.")
     for char in ',;:':
         if param.find(char) >= 0:
             return '"' + param + '"'
