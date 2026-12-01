@@ -106,6 +106,16 @@ vobject 1.0.0 (unreleased)
   now excludes the occurrence on that day, and a DATE-valued RDATE
   adds one at DTSTART's time of day (it used to add midnight or raise
   `TypeError` when DTSTART had a timezone) (#68).
+* Quoted-printable soft line breaks (a line ending in `=`) are joined by
+  default, so vCard 2.1 cards with long quoted-printable values can be read
+  without `allowQP=True` (#70).  `allowQP` is still accepted, but ignored.
+  * A soft break is only joined for a property whose parameters declare
+    quoted-printable (`ENCODING=QUOTED-PRINTABLE`, or a bare
+    `QUOTED-PRINTABLE`), not whenever "quoted-printable" appears in the
+    line, and spaces or tabs after the `=` are allowed (RFC 2045).
+  * Lines are now read the same way in every case.  Reading is about three
+    times faster, and line numbers after blank lines are reported
+    correctly when `allowQP=True` was used.
 * Parsing quoted-printable values folded over many soft line breaks with
   `allowQP=True` is now linear rather than quadratic in the number of
   folded lines (#158).  Input whose first line is only whitespace no

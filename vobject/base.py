@@ -845,6 +845,7 @@ P_LOGICALLINES = rf"""
 P_WRAPOREND = rf"({P_WRAP} | {P_LINEEND} )"
 
 wrap_re = re.compile(P_WRAPOREND, re.VERBOSE)
+line_end_re = re.compile(P_LINEEND)
 logical_lines_re = re.compile(P_LOGICALLINES, re.VERBOSE)
 
 testLines = """
@@ -857,139 +858,69 @@ Line 2 is a new line, it does not start with whitespace.
 """
 
 
-def getLogicalLines(fp, allowQP=True):
+def getLogicalLines(fp, allowQP=True):  # pylint: disable=unused-argument
     """
-    Iterate through a stream, yielding one logical line at a time.
+    Iterate through a stream, yielding (logical line, line number) pairs.
 
-    Because many applications still use vCard 2.1, we have to deal with the
-    quoted-printable encoding for long lines, as well as the vCard 3.0 and
-    vCalendar line folding technique, a whitespace character at the start
-    of the line.
+    Unfolds vCard 3.0 / iCalendar folded lines (a line starting with a space
+    or tab continues the one before), and vCard 2.1 quoted-printable soft
+    line breaks (a line ending in "=", possibly followed by spaces or tabs,
+    continues onto the next).  Soft line breaks are only joined for a
+    property whose header declares quoted-printable
+    (``ENCODING=QUOTED-PRINTABLE``, or a bare ``QUOTED-PRINTABLE``
+    parameter).  Lines may end with CRLF, CR or LF.  The line number is
+    that of the logical line's first physical line.
 
-    Quoted-printable data will be decoded in the Behavior decoding phase.
-
-    # We're leaving this test in for a while, because the unittest was ugly and dumb.
-    >>> from io import StringIO
-    >>> f=StringIO(testLines)
-    >>> for n, l in enumerate(getLogicalLines(f)):
-    ...     print("Line %s: %s" % (n, l[0]))
-    ...
-    Line 0: Line 0 text, Line 0 continued.
-    Line 1: Line 1;encoding=quoted-printable:this is an evil=
-     evil=
-     format.
-    Line 2: Line 2 is a new line, it does not start with whitespace.
+    allowQP is accepted for compatibility and ignored: soft line breaks
+    are always joined.  The quoted-printable values themselves are decoded
+    once the whole component has been read.
     """
-    if not allowQP:
-        val = fp.read(-1)
+    logical_line_qp_encoded = False
+    logical_line_buffer = LogicalLineBuffer()
+    line_number = 0
+    starting_line_number = 1
+    after_blank_line = False
 
-        line_number = 1
-        for match in logical_lines_re.finditer(val):
-            log_line = match.group()
-            # It's possible that the final line of the vobject doesn't
-            # have a line ending.  For ease of parsing, just add it.
-            # This should really be in an 'if not strict' branch.
-            if log_line[-1:] not in "\r\n":
-                log_line += "\r\n"
-            line, n = wrap_re.subn("", log_line)
-            if line != "":
-                yield line, line_number
-            line_number += n
+    for line in line_end_re.split(fp.read()):
+        line_number += 1
 
-    else:
-        # vCard-2.1 allows the use of Quoted-Printable encoding for the VALUE
-        # element of a logical line.  This represents non-printable ASCII
-        # like =XX where X is a capital hex digit, eg. CR is =0C, LF is =0A,
-        # etc.  Additionally, lines are folded at 76 character boundaries,
-        # using a trailing '=' character followed by the CRLF.  Much like
-        # vObject logical line folding, these sequences should be removed
-        # when processing a folded line.
-        #
-        # This function DOES remove the folding, but DOES NOT remove the
-        # escaped control characters.
-        #
-        # There's one complexity: the spec allows trailing whitespace to be
-        # removed from a line.  So, a line that ends with whitespace can be
-        # encoded by escaping the character(s), or if it's folded, the
-        # trailing '=' will protect it.  A line that ends with an
-        # EQUALS-SIGN should escape it (=3D).
-
-        logical_line_qp_encoded = False
-        logical_line_buffer = LogicalLineBuffer()
-        line_number = 0
-        starting_line_number = 1
-
-        while True:
-            line = fp.readline()
-            if line == "":
-                break
-            line = line.rstrip(CRLF)
-            line_number += 1
-
-            if len(line) == 0:
-                # This is a fragile hack!
-                #
-                # Radicale issue #1238 (and specifically, our test case
-                # radicale_1238_3) seems to include blank lines following
-                # a BASE64 encoded photo.  These lines are zero-length
-                # (and also LF-only, not CRLF), fwiw.  Until 2026, this
-                # code checked the .rstrip() of a line here, not zero
-                # length.
-                #
-                # But, the sample from Radicale issue #1943 has a
-                # line that's alternating SP and NBSP characters, actual
-                # content, and folded (with SP at index 0).  Stripping that
-                # is removing content, and breaks a round-trip check.
-                #
-                # Removing the empty line from the 1238 test causes other
-                # issues, so for now, this is checking for zero-length,
-                # which allows both test cases to pass.
-                if logical_line_buffer.length > 0:
-                    yield logical_line_buffer.getvalue(), starting_line_number
-                starting_line_number = line_number
-                logical_line_buffer = LogicalLineBuffer()
-                logical_line_qp_encoded = False
-                continue
-
-            # If the logical line text read so far appears to be part of a
-            # Quoted-Printable folded line, and we're supposed to decode
-            # that, then append this line to it.
-            if logical_line_qp_encoded and allowQP:
-                # Remove trailing '=' from accumulated text.
-                logical_line_buffer.drop_last_char()
-                # Append this line, and reset the QP flag.
-                logical_line_buffer.write(line)
-                logical_line_qp_encoded = False
-            elif line[0] in SPACEORTAB:
-                # Accumulate a vObject-style folded line.
-                logical_line_buffer.write(line[1:])
-            elif logical_line_buffer.length > 0:
-                # This isn't a folded line, so yield the accumulated text
-                # as a logical line, and reset the accumulation buffer.
+        if len(line) == 0:
+            # A blank line ends the logical line.  Radicale issue #1238 (our
+            # radicale_1238_3 test) has blank lines after BASE64 photos; only
+            # zero-length lines count, since the sample from Radicale issue
+            # #1943 has a folded line of alternating SP and NBSP characters.
+            if logical_line_buffer.length > 0:
                 yield logical_line_buffer.getvalue(), starting_line_number
-                starting_line_number = line_number
-                logical_line_buffer = LogicalLineBuffer()
-                logical_line_buffer.write(line)
-            else:
-                # Start accumulating a new logical line.
-                logical_line_buffer = LogicalLineBuffer()
-                logical_line_buffer.write(line)
+            starting_line_number = line_number
+            logical_line_buffer = LogicalLineBuffer()
+            logical_line_qp_encoded = False
+            after_blank_line = True
+            continue
 
-            # vCard 2.1 allows parameters to be encoded without a parameter
-            # name, so we need to look for either ENCODING=QUOTED-PRINTABLE
-            # or just QUOTED-PRINTABLE.  NOTE that false positives are
-            # unlikely, but possible.
-            #
-            # If it is QP-encoded, and has a trailing '=' indicating the next
-            # line is a folded continuation, flag that.  The buffer tracks
-            # both as lines are added, so this doesn't rescan the whole
-            # accumulated text for every physical line.
-            if logical_line_buffer.endswith("=") and logical_line_buffer.qp_marker_seen:
-                logical_line_qp_encoded = True
+        if logical_line_qp_encoded:
+            # The previous line ended with a quoted-printable soft line
+            # break: drop it, and append this line as it is (a leading
+            # space here is part of the value, not folding).
+            logical_line_buffer.drop_soft_break()
+            logical_line_buffer.write(line)
+        elif line[0] in SPACEORTAB and (logical_line_buffer.length > 0 or after_blank_line):
+            # A folded line.  (After a blank line, this continues an empty
+            # line: the leading space or tab is still dropped.)
+            logical_line_buffer.write(line[1:])
+        else:
+            # A new logical line: yield the one accumulated so far.
+            if logical_line_buffer.length > 0:
+                yield logical_line_buffer.getvalue(), starting_line_number
+            starting_line_number = line_number
+            logical_line_buffer = LogicalLineBuffer()
+            logical_line_buffer.write(line)
 
-        # Return any remaining accumulated text as a logical line.
-        if logical_line_buffer.length > 0:
-            yield logical_line_buffer.getvalue(), starting_line_number
+        # Still "after a blank line" until something is accumulated.
+        after_blank_line = after_blank_line and logical_line_buffer.length == 0
+        logical_line_qp_encoded = logical_line_buffer.qp_declared and logical_line_buffer.ends_with_soft_break()
+
+    if logical_line_buffer.length > 0:
+        yield logical_line_buffer.getvalue(), starting_line_number
 
 
 def textLineToContentLine(text, n=None):
