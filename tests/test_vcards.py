@@ -272,11 +272,20 @@ def test_conflicting_encodings_left_undecoded(caplog):
     assert "conflicting ENCODING" in caplog.text
 
 
-def test_quoted_printable_bad_charset_is_parse_error():
+@pytest.mark.parametrize(
+    "line",
+    ["NOTE;CHARSET=X-NO-SUCH;ENCODING=QUOTED-PRINTABLE:Caf=E9", "NOTE;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Caf=E9"],
+)
+def test_quoted_printable_bad_charset_falls_back(line, caplog):
+    """
+    A CHARSET that's unknown or can't decode the value falls back (here to
+    cp1252) with a warning, rather than failing the card; validate=True
+    raises ParseError.
+    """
+    assert vobject.readOne(_vcard("2.1", line)).note.value == "Café"
+    assert "Can't decode NOTE" in caplog.text
     with pytest.raises(vobject.base.ParseError):
-        vobject.readOne(_vcard("2.1", "NOTE;CHARSET=X-NO-SUCH;ENCODING=QUOTED-PRINTABLE:Caf=E9"))
-    with pytest.raises(vobject.base.ParseError):
-        vobject.readOne(_vcard("2.1", "NOTE;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Caf=E9"))
+        vobject.readOne(_vcard("2.1", line), validate=True)
 
 
 @pytest.mark.parametrize(

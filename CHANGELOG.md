@@ -106,6 +106,23 @@ vobject 1.0.0 (unreleased)
   now excludes the occurrence on that day, and a DATE-valued RDATE
   adds one at DTSTART's time of day (it used to add midnight or raise
   `TypeError` when DTSTART had a timezone) (#68).
+* `readOne()` and `readComponents()` accept `bytes`, `bytearray` and binary
+  streams (such as a file opened with `"rb"`), so each property's value is
+  decoded with its own `CHARSET` (#70, #84).
+  * vCard 2.1 `ENCODING=8BIT` values in charsets such as ISO-8859-1 or
+    Shift_JIS, and several charsets in one card, are read correctly.
+  * A value without a usable `CHARSET` is read as UTF-8 if it is valid,
+    else with hints from the producer (Outlook: cp1252; Apple Address
+    Book: Mac Roman), then cp1252, and latin-1 as a last resort.  The new
+    `fallback_charsets` argument (a list, or a function taking the
+    component) replaces the hints and cp1252.
+  * A byte order mark is handled: UTF-8 is dropped, and UTF-16 or UTF-32
+    input is decoded with it.
+  * A `CHARSET` that is unknown, or can't decode the value, now falls back
+    with a warning instead of raising `ParseError`; with `validate=True`
+    it still raises.
+  * `str` input is read as before: values without a transfer encoding are
+    already text, so their `CHARSET` isn't applied.
 * Quoted-printable soft line breaks (a line ending in `=`) are joined by
   default, so vCard 2.1 cards with long quoted-printable values can be read
   without `allowQP=True` (#70).  `allowQP` is still accepted, but ignored.
