@@ -808,6 +808,17 @@ class DateTimeBehavior(behavior.Behavior):
 
     hasNative = True
 
+    @classmethod
+    def lineValidate(cls, line, raiseException, complainUnrecognized):
+        if isinstance(line.value, str):
+            try:
+                stringToDateTime(line.value, strict=True)
+            except (ParseError, ValueError) as exc:
+                if raiseException:
+                    raise ValidateError(f"{line.name}: invalid DATE-TIME", line.lineNumber) from exc
+                return False
+        return True
+
     @staticmethod
     def transformToNative(obj):
         """
@@ -867,6 +878,23 @@ class DateOrDateTimeBehavior(behavior.Behavior):
     """
 
     hasNative = True
+
+    @classmethod
+    def lineValidate(cls, line, raiseException, complainUnrecognized):
+        if isinstance(line.value, str):
+            value_type = getattr(line, "value_param", "DATE-TIME").upper()
+            try:
+                if value_type == "DATE":
+                    stringToDate(line.value, strict=True)
+                elif value_type == "DATE-TIME":
+                    stringToDateTime(line.value, strict=True)
+                else:
+                    raise ValueError("invalid value type")
+            except (ParseError, ValueError) as exc:
+                if raiseException:
+                    raise ValidateError(f"{line.name}: invalid {value_type}", line.lineNumber) from exc
+                return False
+        return True
 
     @staticmethod
     def transformToNative(obj):
@@ -1021,6 +1049,19 @@ class MultiDateBehavior(behavior.Behavior):
             if isinstance(line.value, str) and not line.value.strip():
                 return "must have at least one value"
             valueType, problem = getattr(line, "value_param", "DATE-TIME").upper(), None
+            try:
+                for item in line.value.split(","):
+                    if valueType == "DATE":
+                        stringToDate(item, strict=True)
+                    elif valueType == "DATE-TIME":
+                        stringToDateTime(item, strict=True)
+                    elif valueType == "PERIOD":
+                        start, end = item.split("/")
+                        stringToDateTime(start, strict=True)
+                        if not isDuration(end):
+                            stringToDateTime(end, strict=True)
+            except (ParseError, ValueError):
+                problem = "invalid date or date-time value"
 
         if problem is None and valueType == "PERIOD" and line.name.upper() == "EXDATE":
             problem = "values can't be periods (RFC 5545 3.8.5.1)"
@@ -2054,7 +2095,9 @@ def isDuration(s):
     return (s.find("P") != -1) and (s.find("P") < 2)
 
 
-def stringToDate(s):
+def stringToDate(s, strict=False):
+    if strict and not re.fullmatch(r"[0-9]{8}", s):
+        raise ParseError(f"'{s}' is not a valid DATE")
     year = int(s[0:4])
     month = int(s[4:6])
     day = int(s[6:8])
@@ -2065,6 +2108,8 @@ def stringToDateTime(s, tzinfo=None, strict=False):
     """
     Returns datetime.datetime object.
     """
+    if strict and not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z?", s):
+        raise ParseError(f"'{s}' is not a valid DATE-TIME")
     if not strict:
         s = s.strip()
 
@@ -2079,7 +2124,11 @@ def stringToDateTime(s, tzinfo=None, strict=False):
             tzinfo = getTzid("UTC")
     except TypeError:
         raise ParseError(f"'{s}' is not a valid DATE-TIME")
+    if strict and year == 0:
+        raise ParseError(f"'{s}' is not a valid DATE-TIME")
     year = year or 2000
+    if strict and second == 60:
+        second = 59
     if tzinfo is not None and hasattr(tzinfo, "localize"):  # Cater for pytz tzinfo instanes
         return tzinfo.localize(datetime.datetime(year, month, day, hour, minute, second))
     return datetime.datetime(year, month, day, hour, minute, second, 0, tzinfo)
