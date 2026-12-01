@@ -1358,9 +1358,126 @@ class TestIcalendar(unittest.TestCase):
             + "END:VCALENDAR\r\n"
         cal = base.readOne(raw)
         rrs = cal.vevent.getrruleset()
-        dates = list(rrs.xafter(dateutil.parser.parse("19700101")))
-        self.assertEqual(len(dates), 1)
-        self.assertEqual(dates[0], dateutil.parser.parse("20000104"))
+        # DTSTART is in UTC, so the RDATE takes its time of day and time zone.
+        utc = tzutc()
+        dates = list(rrs.xafter(datetime.datetime(1970, 1, 1, tzinfo=utc)))
+        self.assertEqual(dates, [datetime.datetime(2000, 1, 4, tzinfo=utc)])
+
+    NEW_YORK_VTIMEZONE = (
+        "BEGIN:VTIMEZONE\r\n"
+        "TZID:America/New_York\r\n"
+        "BEGIN:STANDARD\r\n"
+        "DTSTART:19671029T020000\r\n"
+        "RRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH=11\r\n"
+        "TZOFFSETFROM:-0400\r\n"
+        "TZOFFSETTO:-0500\r\n"
+        "TZNAME:EST\r\n"
+        "END:STANDARD\r\n"
+        "BEGIN:DAYLIGHT\r\n"
+        "DTSTART:19870405T020000\r\n"
+        "RRULE:FREQ=YEARLY;BYDAY=2SU;BYMONTH=3\r\n"
+        "TZOFFSETFROM:-0500\r\n"
+        "TZOFFSETTO:-0400\r\n"
+        "TZNAME:EDT\r\n"
+        "END:DAYLIGHT\r\n"
+        "END:VTIMEZONE\r\n"
+    )
+
+    def _new_york_weekly_event(self, date_property, vtimezone=True):
+        """A weekly 09:00 America/New_York event that starts before and runs past the DST change."""
+        return (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:test\r\n" + (self.NEW_YORK_VTIMEZONE if vtimezone else "") + "BEGIN:VEVENT\r\n"
+            "UID:test\r\n"
+            "DTSTART;TZID=America/New_York:20260107T090000\r\n"
+            "DTSTAMP:20260101T000000Z\r\n"
+            "RRULE:FREQ=WEEKLY;COUNT=30\r\n" + date_property + "\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+
+    def test_recurrence_exdate_date_value_with_datetime_dtstart(self):
+        """
+        An EXDATE given as a DATE excludes the occurrence on that day when
+        DTSTART is a DATE-TIME (#68).
+        """
+        raw = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:test\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:test\r\n"
+            "DTSTART:20160427T160000Z\r\n"
+            "DTSTAMP:20160529T080325Z\r\n"
+            "EXDATE;VALUE=DATE:20160504\r\n"
+            "EXDATE;VALUE=DATE:20160608\r\n"
+            "RRULE:FREQ=WEEKLY;UNTIL=20160615T160000Z;BYDAY=WE\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        utc = tzutc()
+        expected = [datetime.datetime(2016, m, d, 16, tzinfo=utc)
+                    for m, d in ((4, 27), (5, 11), (5, 18), (5, 25), (6, 1), (6, 15))]
+        cal = base.readOne(raw)
+        self.assertEqual(list(cal.vevent.getrruleset()), expected)
+        # Floating DTSTART: the excluded days are dropped as well.
+        cal = base.readOne(raw.replace("DTSTART:20160427T160000Z", "DTSTART:20160427T160000"))
+        self.assertEqual(list(cal.vevent.getrruleset()), [dt.replace(tzinfo=None) for dt in expected])
+
+    def test_recurrence_exdate_date_value_across_dst(self):
+        """
+        A DATE-valued EXDATE removes the occurrence on that day in a named
+        time zone, also after the UTC offset has changed for DST (#68).
+        """
+        for vtimezone in (True, False):
+            cal = base.readOne(self._new_york_weekly_event("EXDATE;VALUE=DATE:20260708", vtimezone))
+            days = [dt.date() for dt in cal.vevent.getrruleset()]
+            self.assertEqual(len(days), 29)
+            self.assertNotIn(datetime.date(2026, 7, 8), days)
+            self.assertIn(datetime.date(2026, 7, 1), days)
+            self.assertIn(datetime.date(2026, 7, 15), days)
+            self.assertTrue(all(dt.hour == 9 for dt in cal.vevent.getrruleset()))
+
+    def test_recurrence_rdate_date_value_with_datetime_dtstart(self):
+        """
+        A DATE-valued RDATE adds an occurrence on that day at DTSTART's time
+        of day when DTSTART is a DATE-TIME with a time zone.
+        """
+        for vtimezone in (True, False):
+            cal = base.readOne(self._new_york_weekly_event("RDATE;VALUE=DATE:20260710", vtimezone))
+            occurrences = list(cal.vevent.getrruleset())
+            self.assertEqual(len(occurrences), 31)
+            added = [dt for dt in occurrences if dt.date() == datetime.date(2026, 7, 10)]
+            self.assertEqual(len(added), 1)
+            self.assertEqual((added[0].hour, added[0].minute), (9, 0))
+            self.assertEqual(added[0].utcoffset(), datetime.timedelta(hours=-4))
+            self.assertEqual(occurrences, sorted(occurrences))
+
+    def test_recurrence_rdate_date_value_with_floating_datetime_dtstart(self):
+        """A DATE-valued RDATE takes DTSTART's time of day when DTSTART is floating too."""
+        raw = self._new_york_weekly_event("RDATE;VALUE=DATE:20260710", vtimezone=False).replace(
+            "DTSTART;TZID=America/New_York:", "DTSTART:")
+        occurrences = list(base.readOne(raw).vevent.getrruleset())
+        self.assertIn(datetime.datetime(2026, 7, 10, 9, 0), occurrences)
+
+    def test_recurrence_rdate_date_value_with_date_dtstart(self):
+        """With an all-day DTSTART a DATE-valued RDATE stays a midnight occurrence."""
+        raw = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:test\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:test\r\n"
+            "DTSTART;VALUE=DATE:20260105\r\n"
+            "DTSTAMP:20260101T000000Z\r\n"
+            "RRULE:FREQ=DAILY;COUNT=2\r\n"
+            "RDATE;VALUE=DATE:20260110\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        occurrences = list(base.readOne(raw).vevent.getrruleset())
+        self.assertEqual(occurrences, [datetime.datetime(2026, 1, d) for d in (5, 6, 10)])
 
     def test_recurrence_rdate_bad_explicit_date_value(self):
         raw = "BEGIN:VCALENDAR\r\n" \
