@@ -52,6 +52,9 @@ class Behavior:
     defaultBehavior = None
     hasNative = False
     isComponent = False
+    # True where parameter values use RFC 6868's ^-escapes (^n, ^^, ^'):
+    # iCalendar 2.0 and vCard 4.0.
+    paramCaretEscaping = False
     allowGroup = False
     forceUTC = False
     sortFirst = []
