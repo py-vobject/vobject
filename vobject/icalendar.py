@@ -755,6 +755,7 @@ class TextBehavior(behavior.Behavior):
 class VCalendarComponentBehavior(behavior.Behavior):
     defaultBehavior = TextBehavior
     isComponent = True
+    paramCaretEscaping = True  # RFC 6868 updates RFC 5545
 
 
 class RecurringBehavior(VCalendarComponentBehavior):

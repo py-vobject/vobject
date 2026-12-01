@@ -706,12 +706,14 @@ class VCard4_0(VCard3_0):
     - List parameters (TYPE, PID, SORT-AS) are split into values however
       they were quoted, and written bare.
     - Instances sharing an ALTID count as one toward cardinality.
+    - Parameter values use RFC 6868's ^-escapes (see base.caretDecode()).
     """
 
     description = "vCard 4.0, defined in RFC 6350"
     versionString = "4.0"
     encodingRules = encodings.VCARD_4_0
     structuredComponents = {"N": 7, "ADR": 18}  # RFC 9554
+    paramCaretEscaping = True  # RFC 6868 updates RFC 6350
 
     @classmethod
     def defaultValueType(cls, line):

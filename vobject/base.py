@@ -1136,12 +1136,57 @@ def textLineToContentLine(text, n=None):
     return ContentLine(*parseLine(text, n), **{"encoded": True, "lineNumber": n})
 
 
+_CARET_DECODE = {"n": "\n", "^": "^", "'": '"'}
+_CARET_ESCAPE_RE = re.compile(r"\^([n^'])")
+
+
+def caretDecode(value):
+    """
+    Decode RFC 6868's escapes in a parameter value: ^n is a line break, ^^
+    is ^ and ^' is a double quote.  A ^ followed by anything else is left
+    as it is.
+    """
+    if "^" not in value:
+        return value
+    return _CARET_ESCAPE_RE.sub(lambda m: _CARET_DECODE[m.group(1)], value)
+
+
+def caretEncode(value):
+    """
+    Encode a parameter value with RFC 6868's escapes: ^ as ^^, a double
+    quote as ^', and a line break (CRLF, CR or LF) as ^n.
+    """
+    value = value.replace("^", "^^").replace('"', "^'")
+    return value.replace("\r\n", "^n").replace("\r", "^n").replace("\n", "^n")
+
+
+def usesCaretEscaping(line):
+    """True if line's parameter values use RFC 6868 (iCalendar 2.0, vCard 4.0)."""
+    return getattr(getattr(line, "parentBehavior", None), "paramCaretEscaping", False)
+
+
+def decodeCaretParameters(component):
+    """Decode RFC 6868 escapes in the parameters of component's lines, where they apply."""
+    for child in component.getChildren():
+        if isinstance(child, Component):
+            decodeCaretParameters(child)
+        elif usesCaretEscaping(child):
+            for name, values in child.params.items():
+                if any("^" in str(v) for v in values):
+                    child.params[name] = [caretDecode(v) for v in values]
+
+
 def dquoteEscape(param):
     """
     Return param, or "param" if ',' or ';' or ':' is in param.
+
+    A double quote or a line break can't be written in a parameter value
+    (without RFC 6868's escapes; see caretEncode()), so either raises.
     """
     if param.find('"') >= 0:
         raise VObjectError("Double quotes aren't allowed in parameter values.")
+    if "\n" in param or "\r" in param:
+        raise VObjectError("Line breaks aren't allowed in parameter values.")
     for char in ",;:":
         if param.find(char) >= 0:
             return '"' + param + '"'
@@ -1283,8 +1328,9 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
             except (UnicodeDecodeError, UnicodeEncodeError):
                 s.write(f";{param.encode('utf-8')}")
         keys = sorted(obj.params.keys())
+        caret = usesCaretEscaping(obj)
         for key in keys:
-            paramstr = ",".join(dquoteEscape(p) for p in obj.params[key])
+            paramstr = ",".join(dquoteEscape(caretEncode(p) if caret else p) for p in obj.params[key])
             try:
                 s.write(f";{key}={paramstr}")
             except (UnicodeDecodeError, UnicodeEncodeError):
@@ -1478,6 +1524,7 @@ def readComponents(
                             if behavior:
                                 component.setBehavior(behavior)
                         if component.behavior is not None:
+                            decodeCaretParameters(component)
                             component.behavior.after_read(component)
                         if validate:
                             component.validate(raiseException=True)

@@ -144,6 +144,15 @@ vobject 1.0.0 (unreleased)
     write them.  Empty components at the end, as in `N:Doe;John;;;;`,
     hold nothing and are still dropped.
 * `repr()` of an `Address` shows the address, not `<Address: {self}>`.
+* RFC 6868 parameter value escapes in iCalendar and vCard 4.0: `^n` is
+  a line break, `^'` a double quote and `^^` a `^`, so
+  `ATTENDEE;CN=George Herman ^'Babe^' Ruth` reads `CN` as
+  `George Herman "Babe" Ruth`.  Parameter values with double quotes or
+  line breaks can now be written there, and a `^` is written as `^^`.
+  vCard 2.1 and 3.0 are unchanged: `^` is an ordinary character.
+* A line break in a parameter value raises `VObjectError` where it can't
+  be written (vCard 2.1 and 3.0), instead of being written as it is and
+  breaking the card.
 * `ORG` components are single text values, as in every vCard version: a
   comma in a component is part of the text, so `ORG:Acme, Inc;Sales`
   reads as `["Acme, Inc", "Sales"]` and can be serialized, instead of
