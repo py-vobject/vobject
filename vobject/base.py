@@ -4,6 +4,7 @@ from __future__ import print_function
 
 import copy
 import codecs
+import io
 import logging
 import re
 import six
@@ -255,7 +256,15 @@ class VBase(object):
         Serialize to buf if it exists, otherwise return a string.
 
         Use self.behavior.serialize if behavior exists.
+
+        On Python 3, a binary buf (such as io.BytesIO, or a file opened with
+        "wb") gets the UTF-8 encoding of the text (#84).
         """
+        if six.PY3 and isinstance(buf, (io.RawIOBase, io.BufferedIOBase)):
+            text = self.serialize(None, lineLength, validate, behavior, *args, **kwargs)
+            buf.write(text.encode("utf-8"))
+            return buf
+
         if not behavior:
             behavior = self.behavior
 
