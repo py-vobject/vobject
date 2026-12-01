@@ -568,6 +568,19 @@ def splitFields(string):
     return [toListOrString(i) for i in stringToTextValues(string, listSeparator=";", charList=";")]
 
 
+def splitComponents(string):
+    """
+    Return the ";"-separated components of a structured value as strings,
+    each unescaped as text: a comma is part of the text, not a separator.
+    For ORG (in every version) and vCard 2.1's N and ADR, whose components
+    aren't lists.
+    """
+    return [
+        stringToTextValues(i, listSeparator=None)[0]
+        for i in stringToTextValues(string, listSeparator=";", charList=";")
+    ]
+
+
 def toList(stringOrList):
     if isinstance(stringOrList, basestring):
         return [stringOrList]
@@ -579,11 +592,13 @@ def serializeFields(obj, order=None, escape=backslashEscape):
     Turn an object's fields into a ';' and ',' seperated string.
 
     If order is None, obj should be a list, escape each field and return a
-    ';' separated string.  escape defaults to vCard 3.0 backslash escaping.
+    ';' separated string; a field that is itself a list (ORG components
+    aren't lists, but code may have built one) is joined with ",".  escape
+    defaults to vCard 3.0 backslash escaping.
     """
     fields = []
     if order is None:
-        fields = [escape(val) for val in obj]
+        fields = [escape(",".join(val) if isinstance(val, (list, tuple)) else val) for val in obj]
     else:
         for field in order:
             escapedValueList = [escape(val) for val in toList(getattr(obj, field))]
@@ -610,7 +625,9 @@ class NameBehavior(VCardBehavior):
         if obj.isNative:
             return obj
         obj.isNative = True
-        obj.value = Name(**dict(zip(NAME_ORDER, splitFields(obj.value))))
+        # vCard 2.1's N components aren't lists: a comma is part of the text.
+        split = splitComponents if isVCard21(obj) else splitFields
+        obj.value = Name(**dict(zip(NAME_ORDER, split(obj.value))))
         return obj
 
     @staticmethod
@@ -641,7 +658,9 @@ class AddressBehavior(VCardBehavior):
         if obj.isNative:
             return obj
         obj.isNative = True
-        obj.value = Address(**dict(zip(ADDRESS_ORDER, splitFields(obj.value))))
+        # vCard 2.1's ADR components aren't lists: a comma is part of the text.
+        split = splitComponents if isVCard21(obj) else splitFields
+        obj.value = Address(**dict(zip(ADDRESS_ORDER, split(obj.value))))
         return obj
 
     @staticmethod
@@ -672,7 +691,10 @@ class OrgBehavior(VCardBehavior):
         if obj.isNative:
             return obj
         obj.isNative = True
-        obj.value = splitFields(obj.value)
+        # ORG components are single text values in every version (2.1
+        # orgparts, RFC 2426 org-value, RFC 6350 ORG-value): an unescaped
+        # comma is part of the text, not a list separator.
+        obj.value = splitComponents(obj.value)
         return obj
 
     @staticmethod
