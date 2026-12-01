@@ -105,7 +105,7 @@ vobject 1.0.0 (unreleased)
 * `getrruleset()`: when DTSTART is a DATE-TIME, a DATE-valued EXDATE
   now excludes the occurrence on that day, and a DATE-valued RDATE
   adds one at DTSTART's time of day (it used to add midnight or raise
-  `TypeError` when DTSTART had a timezone)` (#68).
+  `TypeError` when DTSTART had a timezone) (#68).
 * Parsing quoted-printable values folded over many soft line breaks with
   `allowQP=True` is now linear rather than quadratic in the number of
   folded lines (#158).  Input whose first line is only whitespace no
