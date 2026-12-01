@@ -10,6 +10,7 @@ import re
 import socket
 import string
 from functools import partial
+from zoneinfo import ZoneInfo
 
 from dateutil import rrule, tz
 
@@ -2021,7 +2022,7 @@ def dateTimeToString(dateTime, convertToUTC=False) -> str:
 
     datestr = f"{dateToString(dateTime)}T{dateTime.hour:02d}{dateTime.minute:02d}{dateTime.second:02d}"
 
-    if tzinfo_eq(dateTime.tzinfo, utc):
+    if dateTime.tzinfo is not None and dateTime.utcoffset() == ZERO_DELTA:
         datestr += "Z"
     return datestr
 
@@ -2408,27 +2409,23 @@ def getTransition(transitionTo, year, tzinfo):
 
 def tzinfo_eq(tzinfo1, tzinfo2, startYear=2000, endYear=2020):
     """
-    Compare offsets and DST transitions from startYear to endYear.
+    Compare identical zones or fixed-offset zones without sampling a finite
+    range of years.  The year arguments remain accepted for compatibility.
     """
     if tzinfo1 == tzinfo2:
         return True
-    elif tzinfo1 is None or tzinfo2 is None:
+    if tzinfo1 is None or tzinfo2 is None:
         return False
-
-    def dt_test(dt):
-        if dt is None:
-            return True
-        return tzinfo1.utcoffset(dt) == tzinfo2.utcoffset(dt)
-
-    if not dt_test(datetime.datetime(startYear, 1, 1)):
+    fixed_types = (datetime.timezone, tz.tzoffset, tz.tzutc, type(pytz.UTC))
+    utc_zone_keys = {"UTC", "Etc/UTC", "Etc/GMT", "GMT"}
+    for zone in (tzinfo1, tzinfo2):
+        if not isinstance(zone, fixed_types) and not (isinstance(zone, ZoneInfo) and zone.key in utc_zone_keys):
+            return False
+    try:
+        offsets = tzinfo1.utcoffset(None), tzinfo2.utcoffset(None)
+    except (TypeError, ValueError):
         return False
-    for year in range(startYear, endYear):
-        for transitionTo in "daylight", "standard":
-            t1 = getTransition(transitionTo, year, tzinfo1)
-            t2 = getTransition(transitionTo, year, tzinfo2)
-            if t1 != t2 or not dt_test(t1):
-                return False
-    return True
+    return offsets[0] is not None and offsets[0] == offsets[1]
 
 
 # ------------------- Testing and running functions ----------------------------
