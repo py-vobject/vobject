@@ -129,11 +129,11 @@ def producerCharsets(component):
     return []
 
 
-def decodeText(data, charset, chain, line, strict=False):
+def decodeText(data, charset, chain, line, strict=False, object_charset=None):
     """
     Decode a value's bytes to text: with its declared CHARSET, else (or if
-    that fails) strict UTF-8, then each charset in chain, then latin-1,
-    which can't fail.  A declared CHARSET that's unknown or can't decode the
+    that fails) the object's charset if given, strict UTF-8, then each
+    charset in chain, then latin-1, which can't fail.  A declared CHARSET that's unknown or can't decode the
     value logs a warning, or raises ParseError if strict.
     """
     if charset:
@@ -145,7 +145,7 @@ def decodeText(data, charset, chain, line, strict=False):
 
                 raise ParseError(f"Can't decode {line.name} as {charset}: {ex}", line.lineNumber) from ex
             logger.warning("Can't decode %s as %s (%s); trying other charsets", line.name, charset, ex)
-    for candidate in ["utf-8", *chain]:
+    for candidate in [*([object_charset] if object_charset else []), "utf-8", *chain]:
         try:
             return data.decode(candidate)
         except (LookupError, UnicodeDecodeError):
@@ -154,7 +154,7 @@ def decodeText(data, charset, chain, line, strict=False):
     return data.decode("latin-1")
 
 
-def decodeComponent(component, from_str=False, fallback_charsets=None, strict=False):
+def decodeComponent(component, from_str=False, fallback_charsets=None, strict=False, charset=None):
     """
     Decode the values of a component read from a stream, which are bytes.
 
@@ -170,6 +170,8 @@ def decodeComponent(component, from_str=False, fallback_charsets=None, strict=Fa
     fallback_charsets is a list of charsets to try after UTF-8 for a value
     without a usable CHARSET, or a function taking the component and
     returning one; by default, producerCharsets(component) then cp1252.
+    charset is the object's charset (readComponents()'s, where it applies),
+    tried before UTF-8 for values without their own CHARSET.
     """
     if callable(fallback_charsets):
         chain = list(fallback_charsets(component))
@@ -177,13 +179,13 @@ def decodeComponent(component, from_str=False, fallback_charsets=None, strict=Fa
         chain = list(fallback_charsets)
     else:
         chain = producerCharsets(component) + ["cp1252"]
-    _decodeChildren(component, from_str, chain, strict)
+    _decodeChildren(component, from_str, chain, strict, charset)
 
 
-def _decodeChildren(component, from_str, chain, strict):
+def _decodeChildren(component, from_str, chain, strict, object_charset=None):
     for child in component.getChildren():
         if hasattr(child, "contents"):  # a Component
-            _decodeChildren(child, from_str, chain, strict)
+            _decodeChildren(child, from_str, chain, strict, object_charset)
             continue
         if not isinstance(child.value, bytes):
             continue
@@ -192,21 +194,24 @@ def _decodeChildren(component, from_str, chain, strict):
         if encoding == BASE64:
             child.value = child.value.decode("latin-1")
         elif encoding == QUOTED_PRINTABLE:
-            child.value = decodeText(decodeTransfer(child.value, QUOTED_PRINTABLE), charset, chain, child, strict)
+            child.value = decodeText(
+                decodeTransfer(child.value, QUOTED_PRINTABLE), charset, chain, child, strict, object_charset
+            )
         elif from_str:
             child.value = child.value.decode("utf-8", "surrogateescape")
         else:
-            child.value = decodeText(child.value, charset, chain, child, strict)
+            child.value = decodeText(child.value, charset, chain, child, strict, object_charset)
 
 
-def encodeQuotedPrintable(line, value):
+def encodeQuotedPrintable(line, value, default_charset="utf-8"):
     """
     Return ``value`` (the text to write for ``line``, already escaped)
-    quoted-printable encoded in the line's CHARSET, or UTF-8 if it has none.
+    quoted-printable encoded in the line's CHARSET, or default_charset (the
+    object's charset, UTF-8 unless given) if it has none.
 
     Raises VObjectError if the CHARSET can't encode it.
     """
-    charset = line.params.get("CHARSET", ["utf-8"])[0]
+    charset = line.params.get("CHARSET", [default_charset])[0]
     try:
         data = value if isinstance(value, bytes) else str(value).encode(charset)
     except (LookupError, UnicodeEncodeError) as ex:
