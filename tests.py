@@ -3,6 +3,7 @@
 from __future__ import print_function
 
 import datetime
+import io
 
 import dateutil
 import re
@@ -590,6 +591,29 @@ class TestVobject(unittest.TestCase):
             ('ADR', [['type', 'HOME'], ['type', 'pref']], ';;Reeperbahn 116;Hamburg;;20359;', 'item1')
         )
         self.assertRaises(ParseError, parseLine, ":")
+
+    def test_serialize_to_binary_stream(self):
+        """
+        Serializing to a binary stream writes UTF-8 bytes, including folded
+        and quoted-printable lines (#84); text streams are unchanged.
+        """
+        cards = [
+            u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Surname\\, Firstname\r\nN:Surname;Firstname;;;\r\n"
+            u"ADR;TYPE=work:;;Street str. 13\\, 12345 City\\, Deutschland;;;;\r\n"
+            u"NOTE:" + u"a long note with caf\xe9 " * 6 + u"\r\nEND:VCARD\r\n",
+            u"BEGIN:VCARD\r\nVERSION:2.1\r\nFN:x\r\nN:x;;;;\r\n"
+            u"NOTE;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Caf=C3=A9 " + u"x" * 80 + u"\r\nEND:VCARD\r\n",
+        ]
+        for text in cards:
+            card = base.readOne(text)
+            expected = card.serialize()
+            if six.PY3:
+                buf = io.BytesIO()
+                self.assertIs(card.serialize(buf=buf), buf)
+                self.assertEqual(buf.getvalue(), expected.encode("utf-8"))
+                textbuf = io.StringIO()
+                card.serialize(buf=textbuf)
+                self.assertEqual(textbuf.getvalue(), expected)
 
     def test_fold_one_line_counts_bytes(self):
         """
