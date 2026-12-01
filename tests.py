@@ -615,6 +615,25 @@ class TestVobject(unittest.TestCase):
                 card.serialize(buf=textbuf)
                 self.assertEqual(textbuf.getvalue(), expected)
 
+    def test_line_break_in_parameter_value_raises(self):
+        """
+        A line break in a parameter value can't be written: it would break
+        the line, and let the value add properties of its own.
+        """
+        for value in (u"two\nlines", u"x\r\nATTACH:http://example.com/", u"a\rb"):
+            card = base.readOne(u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\r\nN:x;;;;\r\nEND:VCARD\r\n")
+            card.fn.params['X-P'] = [value]
+            self.assertRaises(VObjectError, card.serialize)
+
+            cal = base.newFromBehavior('vcalendar', '2.0')
+            event = cal.add('vevent')
+            event.add('uid').value = u"x"
+            event.add('dtstamp').value = datetime.datetime(2024, 1, 1, tzinfo=tzutc())
+            event.add('dtstart').value = datetime.datetime(2024, 1, 1, tzinfo=tzutc())
+            event.add('attendee').value = u"mailto:a@example.com"
+            event.attendee.params['CN'] = [value]
+            self.assertRaises(VObjectError, cal.serialize)
+
     def test_fold_one_line_counts_bytes(self):
         """
         A line under 75 characters but over 75 octets must still be folded
