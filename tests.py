@@ -963,6 +963,38 @@ class TestVcards(unittest.TestCase):
                 name = line.split(u":")[0].lower()
                 self.assertEqual(card.contents[name][0].value, value)
 
+    def test_org_components_are_text(self):
+        """
+        ORG components are single text values in every vCard version: a
+        comma is part of the text, so ORG with an unescaped comma reads as a
+        string and serializes (it used to give a nested list that raised
+        NativeError; Kozea/Radicale#1558, #55).
+        """
+        cases = [
+            (u"3.0", u"Acme\\, Inc;Sales", [u"Acme, Inc", u"Sales"]),
+            (u"3.0", u"Acme, Inc;Sales", [u"Acme, Inc", u"Sales"]),
+            (u"2.1", u"Acme, Inc;Sales", [u"Acme, Inc", u"Sales"]),
+            (u"2.1", u"A\;B;C", [u"A;B", u"C"]),
+            (u"3.0", u"Solo", [u"Solo"]),
+        ]
+        for version, org, value in cases:
+            card = base.readOne(
+                u"BEGIN:VCARD\r\nVERSION:" + version + u"\r\nFN:x\r\nN:x;;;;\r\nORG:" + org + u"\r\nEND:VCARD\r\n"
+            )
+            self.assertEqual(card.org.value, value)
+            self.assertEqual(base.readOne(card.serialize()).org.value, value)
+
+    def test_org_list_component_from_code_joined(self):
+        """A component built as a list (as the old parser gave) is joined with commas."""
+        card = base.readOne(u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\r\nN:x;;;;\r\nORG:x\r\nEND:VCARD\r\n")
+        card.org.value = [[u"Acme", u" Inc"], u"Sales"]
+        self.assertIn(u"ORG:Acme\\, Inc;Sales", card.serialize())
+
+    def test_radicale_1238_3_cards_serialize(self):
+        """All the vCard 2.1 corpus cards serialize, including the three ORGs with commas."""
+        for card in base.readComponents(get_test_file("radicale-1238-3.ics"), allowQP=True):
+            card.serialize()
+
     def test_list_and_structured_values_still_split(self):
         card = base.readOne(
             u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\r\nN:x;;;;\r\n"

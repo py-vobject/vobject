@@ -268,6 +268,18 @@ def splitFields(string):
             stringToTextValues(string, listSeparator=';', charList=';')]
 
 
+def splitComponents(string):
+    """
+    Return the ";"-separated components of a structured value as strings,
+    each unescaped as text: a comma is part of the text, not a separator.
+    For ORG, whose components aren't lists in any vCard version.
+    """
+    return [
+        stringToTextValues(i, listSeparator=None)[0]
+        for i in stringToTextValues(string, listSeparator=";", charList=";")
+    ]
+
+
 def toList(stringOrList):
     if isinstance(stringOrList, basestring):
         return [stringOrList]
@@ -279,11 +291,13 @@ def serializeFields(obj, order=None):
     Turn an object's fields into a ';' and ',' seperated string.
 
     If order is None, obj should be a list, backslash escape each field and
-    return a ';' separated string.
+    return a ';' separated string; a field that is itself a list (ORG
+    components aren't lists, but code may have built one) is joined with
+    ",".
     """
     fields = []
     if order is None:
-        fields = [backslashEscape(val) for val in obj]
+        fields = [backslashEscape(",".join(val) if isinstance(val, (list, tuple)) else val) for val in obj]
     else:
         for field in order:
             escapedValueList = [backslashEscape(val) for val in
@@ -367,7 +381,10 @@ class OrgBehavior(VCardBehavior):
         if obj.isNative:
             return obj
         obj.isNative = True
-        obj.value = splitFields(obj.value)
+        # ORG components are single text values in every version (2.1
+        # orgparts, RFC 2426 org-value, RFC 6350 ORG-value): an unescaped
+        # comma is part of the text, not a list separator.
+        obj.value = splitComponents(obj.value)
         return obj
 
     @staticmethod
