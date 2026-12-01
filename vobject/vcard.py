@@ -24,8 +24,62 @@ logger = logging.getLogger(__name__)
 # ------------------------ vCard structs ---------------------------------------
 
 
-class Name:
-    def __init__(self, family="", given="", additional="", prefix="", suffix=""):
+class _Structured:
+    """
+    Shared by Name and Address: components in ``_order`` (RFC 6350, then
+    RFC 9554's additions), plus ``extra`` for any components beyond those,
+    so a value is written back as it was read.
+    """
+
+    _order = ()
+    _base_length = 0  # components written when the RFC 9554 ones are empty
+    extra = ()  # set per instance
+
+    def components(self):
+        """The names of the components to write: the original ones, or all."""
+        if self.extra or any(getattr(self, name) for name in self._order[self._base_length :]):
+            return self._order
+        return self._order[: self._base_length]
+
+    def componentCount(self):
+        """How many components this value is written with."""
+        return len(self.components()) + len(self.extra)
+
+    def __eq__(self, other):
+        try:
+            return all(getattr(self, name) == getattr(other, name) for name in self._order) and list(
+                self.extra
+            ) == list(other.extra)
+        except AttributeError:
+            return False
+
+
+class Name(_Structured):
+    """
+    A structured name (N): family, given and additional names, honorific
+    prefixes and suffixes (RFC 6350), plus RFC 9554's secondary surname and
+    generation.  ``extra`` holds any components beyond those.
+
+    Values are stored as given: RFC 9554 suggests writers also put the
+    secondary surname in ``family`` and the generation in ``suffix`` for
+    older readers, which is up to the caller.
+    """
+
+    _order = ("family", "given", "additional", "prefix", "suffix", "secondary_surname", "generation")
+    _base_length = 5
+
+    def __init__(
+        self,
+        family="",
+        given="",
+        additional="",
+        prefix="",
+        suffix="",
+        *,
+        secondary_surname="",
+        generation="",
+        extra=None,
+    ):  # pylint: disable=too-many-arguments
         """
         Each name attribute can be a string or a list of strings.
         """
@@ -34,6 +88,9 @@ class Name:
         self.additional = additional
         self.prefix = prefix
         self.suffix = suffix
+        self.secondary_surname = secondary_surname
+        self.generation = generation
+        self.extra = list(extra or [])
 
     @staticmethod
     def toString(val):
@@ -52,23 +109,67 @@ class Name:
     def __repr__(self):
         return f"<Name: {self}>"
 
-    def __eq__(self, other):
-        try:
-            return (
-                self.family == other.family
-                and self.given == other.given
-                and self.additional == other.additional
-                and self.prefix == other.prefix
-                and self.suffix == other.suffix
-            )
-        except AttributeError:
-            return False
 
+class Address(_Structured):  # pylint: disable=too-many-instance-attributes
+    """
+    A structured address (ADR): post office box, extended address, street,
+    locality, region, postal code and country (RFC 6350), plus RFC 9554's
+    room, apartment, floor, street number, street name, building, block,
+    subdistrict, district, landmark and direction.  ``extra`` holds any
+    components beyond those.
 
-class Address:
-    def __init__(self, street="", city="", region="", code="", country="", box="", extended=""):
+    Values are stored as given: RFC 9554 suggests writers also put the
+    combined street address in ``street`` for older readers, which is up
+    to the caller.
+    """
+
+    _order = (
+        "box",
+        "extended",
+        "street",
+        "city",
+        "region",
+        "code",
+        "country",
+        "room",
+        "apartment",
+        "floor",
+        "street_number",
+        "street_name",
+        "building",
+        "block",
+        "subdistrict",
+        "district",
+        "landmark",
+        "direction",
+    )
+    _base_length = 7
+
+    def __init__(
+        self,
+        street="",
+        city="",
+        region="",
+        code="",
+        country="",
+        box="",
+        extended="",
+        *,
+        room="",
+        apartment="",
+        floor="",
+        street_number="",
+        street_name="",
+        building="",
+        block="",
+        subdistrict="",
+        district="",
+        landmark="",
+        direction="",
+        extra=None,
+    ):  # pylint: disable=too-many-arguments,too-many-locals
         """
-        Each name attribute can be a string or a list of strings.
+        Each address attribute can be a string or a list of strings.
         """
         self.box = box
         self.extended = extended
@@ -77,6 +178,18 @@ class Address:
         self.region = region
         self.code = code
         self.country = country
+        self.room = room
+        self.apartment = apartment
+        self.floor = floor
+        self.street_number = street_number
+        self.street_name = street_name
+        self.building = building
+        self.block = block
+        self.subdistrict = subdistrict
+        self.district = district
+        self.landmark = landmark
+        self.direction = direction
+        self.extra = list(extra or [])
 
     @staticmethod
     def toString(val, join_char="\n"):
@@ -99,21 +212,7 @@ class Address:
         return lines
 
     def __repr__(self):
-        return "<Address: {self}>"
-
-    def __eq__(self, other):
-        try:
-            return (
-                self.box == other.box
-                and self.extended == other.extended
-                and self.street == other.street
-                and self.city == other.city
-                and self.region == other.region
-                and self.code == other.code
-                and self.country == other.country
-            )
-        except AttributeError:
-            return False
+        return f"<Address: {self}>"
 
 
 # ------------------------ Registered Behavior subclasses ----------------------
@@ -270,15 +369,33 @@ class VCard3_0(VCardBehavior):
         if not hasattr(obj, "version"):
             obj.add(ContentLine("VERSION", [], cls.versionString))
 
+    # The most components N and ADR may have (RFC 2426; RFC 9554 for 4.0).
+    structuredComponents = {"N": 5, "ADR": 7}
+
+    @classmethod
+    def structuredProblem(cls, line):
+        """A message if line's N or ADR has more components than allowed."""
+        limit = cls.structuredComponents.get(line.name.upper())
+        if limit is None or not isinstance(line.value, _Structured):
+            return None
+        count = line.value.componentCount()
+        if count <= limit:
+            return None
+        return f"{line.name} has {count} components, but vCard {cls.versionString} allows at most {limit}"
+
     @classmethod
     def validate(cls, obj, raiseException=False, complainUnrecognized=False):
         """
         Also check each property's ENCODING against this version's rules,
-        and (in 3.0) that no property has its own CHARSET.
+        that (in 3.0) no property has its own CHARSET, and that N and ADR
+        have no more components than the version allows.
         """
         if isinstance(obj, Component):
             for line in obj.lines():
                 messages = [message for _code, message, _fixable in cls.encodingRules.problems(line)]
+                structured = cls.structuredProblem(line)
+                if structured:
+                    messages.append(structured)
                 if not cls.charsetParameterAllowed and "CHARSET" in line.params:
                     messages.append(
                         f"CHARSET isn't allowed on {line.name} in vCard {cls.versionString}: the charset is "
@@ -594,6 +711,7 @@ class VCard4_0(VCard3_0):
     description = "vCard 4.0, defined in RFC 6350"
     versionString = "4.0"
     encodingRules = encodings.VCARD_4_0
+    structuredComponents = {"N": 7, "ADR": 18}  # RFC 9554
 
     @classmethod
     def defaultValueType(cls, line):
@@ -890,8 +1008,35 @@ def serializeFields(obj, order=None, escape=backslashEscape):
     return ";".join(fields)
 
 
+# RFC 6350's components; Name._order and Address._order add RFC 9554's.
 NAME_ORDER = ("family", "given", "additional", "prefix", "suffix")
 ADDRESS_ORDER = ("box", "extended", "street", "city", "region", "code", "country")
+
+
+def _isEmpty(component):
+    return all(not v for v in toList(component))
+
+
+def _structured(cls, components):
+    """
+    Build a Name or Address from its components, keeping any extra ones.
+    Empty components at the end (``N:Doe;John;;;;``) hold nothing, so they
+    aren't kept as extras.
+    """
+    known = len(cls._order)  # pylint: disable=protected-access
+    value = cls(**dict(zip(cls._order, components[:known])))  # pylint: disable=protected-access
+    extra = list(components[known:])
+    while extra and _isEmpty(extra[-1]):
+        extra.pop()
+    value.extra = extra
+    return value
+
+
+def serializeStructured(value, escape):
+    """Write a Name or Address: its components (see components()), then extras."""
+    fields = [",".join(escape(v) for v in toList(getattr(value, name))) for name in value.components()]
+    fields += [",".join(escape(v) for v in toList(component)) for component in value.extra]
+    return ";".join(fields)
 
 
 class NameBehavior(VCardBehavior):
@@ -911,7 +1056,7 @@ class NameBehavior(VCardBehavior):
         obj.isNative = True
         # vCard 2.1's N components aren't lists: a comma is part of the text.
         split = splitComponents if isVCard21(obj) else splitFields
-        obj.value = Name(**dict(zip(NAME_ORDER, split(obj.value))))
+        obj.value = _structured(Name, split(obj.value))
         return obj
 
     @staticmethod
@@ -920,7 +1065,7 @@ class NameBehavior(VCardBehavior):
         Replace the Name in obj.value with a string.
         """
         obj.isNative = False
-        obj.value = serializeFields(obj.value, NAME_ORDER, lambda v: escapeText(obj, v, compound=True))
+        obj.value = serializeStructured(obj.value, lambda v: escapeText(obj, v, compound=True))
         return obj
 
 
@@ -944,7 +1089,7 @@ class AddressBehavior(VCardBehavior):
         obj.isNative = True
         # vCard 2.1's ADR components aren't lists: a comma is part of the text.
         split = splitComponents if isVCard21(obj) else splitFields
-        obj.value = Address(**dict(zip(ADDRESS_ORDER, split(obj.value))))
+        obj.value = _structured(Address, split(obj.value))
         return obj
 
     @staticmethod
@@ -953,7 +1098,7 @@ class AddressBehavior(VCardBehavior):
         Replace the Address in obj.value with a string.
         """
         obj.isNative = False
-        obj.value = serializeFields(obj.value, ADDRESS_ORDER, lambda v: escapeText(obj, v, compound=True))
+        obj.value = serializeStructured(obj.value, lambda v: escapeText(obj, v, compound=True))
         return obj
 
 
