@@ -129,6 +129,21 @@ vobject 1.0.0 (unreleased)
     bytes and written as a `data:` URI, such as
     `PHOTO:data:image/jpeg;base64,...`; `validate()` reports it.
 * `vobject.vCard(version="4.0")` creates a vCard 4.0 card.
+* `N` and `ADR` keep all their components, in every vCard version,
+  instead of silently dropping any past the 5th and 7th.
+  * `Name` has RFC 9554's `secondary_surname` and `generation`, and
+    `Address` its `room`, `apartment`, `floor`, `street_number`,
+    `street_name`, `building`, `block`, `subdistrict`, `district`,
+    `landmark` and `direction` (keyword arguments; existing positional
+    arguments are unchanged).  Components beyond those are kept in
+    `extra`.  Without any of them, `N` and `ADR` are written with 5 and 7
+    components, as before.
+  * Behaviour change: where the version doesn't allow them (more than 5
+    or 7 in 3.0 and 2.1, more than 7 or 18 in 4.0), `serialize()` raises
+    `ValidateError` rather than dropping them; use `validate=False` to
+    write them.  Empty components at the end, as in `N:Doe;John;;;;`,
+    hold nothing and are still dropped.
+* `repr()` of an `Address` shows the address, not `<Address: {self}>`.
 * `ORG` components are single text values, as in every vCard version: a
   comma in a component is part of the text, so `ORG:Acme, Inc;Sales`
   reads as `["Acme, Inc", "Sales"]` and can be serialized, instead of
