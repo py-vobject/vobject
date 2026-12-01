@@ -4,7 +4,7 @@ Python vObject Release Notes
 vobject 1.0.0 (unreleased)
 --
 * Supports CPython 3.10 or later.
-  * Drops support for Python 2.7 and Python 3.9 and earlier
+  * **Drops support for Python 2.7 and Python 3.9 and earlier**
 * Fix RDATE and EXDATE serialization.
   * `VALUE` is set from the native values' type, so periods built in code no
     longer need `VALUE=PERIOD`, and stale `VALUE` parameters are replaced.
@@ -96,6 +96,10 @@ vobject 1.0.0 (unreleased)
   doesn't escape commas, and Outlook doesn't escape them in iCalendar.
   List properties such as `CATEGORIES`, and structured ones such as `ADR`
   and `ORG`, still split on unescaped commas.
+* `getrruleset()`: when DTSTART is a DATE-TIME, a DATE-valued EXDATE
+  now excludes the occurrence on that day, and a DATE-valued RDATE
+  adds one at DTSTART's time of day (it used to add midnight or raise
+  `TypeError` when DTSTART had a timezone)` (#68).
 
 vobject 0.9.10 released
 --
@@ -108,9 +112,6 @@ Python 2.7 or higher is required.
 * Security: limit the nesting of BEGIN/END blocks (default 100,
   set with `readComponents(..., max_nesting=N)`), so deeply nested input
   raises `ParseError` rather than crashing.
-* `getrruleset()`: a DATE-valued EXDATE now excludes the occurrence on that
-  day when DTSTART is a DATE-TIME, and a DATE-valued RDATE adds one at
-  DTSTART's time of day, instead of raising `TypeError` (#68).
 * Support RDATE values with `VALUE=PERIOD`, including expanding them in
   `getrruleset()` (#130).
 * Use the `key` of `zoneinfo` timezones as the TZID, rather than the
