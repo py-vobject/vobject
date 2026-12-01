@@ -275,6 +275,9 @@ vobject 1.0.0 (unreleased)
   `allowQP=True` is now linear rather than quadratic in the number of
   folded lines (#158).  Input whose first line is only whitespace no
   longer raises `IndexError`.
+* Long values are folded a physical line at a time instead of one
+  character at a time, so serializing a 10 MB base64 attachment takes
+  about 0.1 s instead of 3 s (#114).  The output is unchanged.
 
 vobject 0.9.10 released
 --
