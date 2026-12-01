@@ -17,6 +17,7 @@ from .base import (
     str_,
 )
 from .icalendar import stringToTextValues
+from .values import ClientPidMap, Gender, Uri
 
 logger = logging.getLogger(__name__)
 
@@ -507,6 +508,55 @@ VCARD_2_1_TYPES = frozenset(
 # vCard 4.0 parameters whose values are comma-separated lists (RFC 6350).
 VCARD_4_0_LIST_PARAMETERS = ("TYPE", "PID", "SORT-AS")
 
+# vCard 4.0 properties whose default value type isn't text (RFC 6350 sec. 6,
+# RFC 9554).  The others (FN, NOTE, TEL, TZ, ...) default to text; a VALUE
+# parameter overrides the default.
+VCARD_4_0_VALUE_TYPES = {
+    **dict.fromkeys(
+        """SOURCE PHOTO IMPP GEO LOGO MEMBER SOUND URL FBURL CALADRURI CALURI KEY UID RELATED
+        SOCIALPROFILE""".split(),
+        "uri",
+    ),
+    "BDAY": "date-and-or-time",
+    "ANNIVERSARY": "date-and-or-time",
+    "REV": "timestamp",
+    "CREATED": "timestamp",
+    "LANG": "language-tag",
+    "LANGUAGE": "language-tag",
+    "GENDER": "gender",
+    "CLIENTPIDMAP": "clientpidmap",
+}
+
+# 2.1/3.0 format types (TYPE or bare) and their media types, for turning a
+# 3.0-style ENCODING=b value into a 4.0 data: URI.
+FORMAT_MEDIA_TYPES = {
+    "JPEG": "image/jpeg",
+    "JPG": "image/jpeg",
+    "PNG": "image/png",
+    "GIF": "image/gif",
+    "BMP": "image/bmp",
+    "TIFF": "image/tiff",
+    "PICT": "image/x-pict",
+    "WMF": "image/wmf",
+    "CGM": "image/cgm",
+    "PDF": "application/pdf",
+    "PS": "application/postscript",
+    "WAVE": "audio/wav",
+    "WAV": "audio/wav",
+    "AIFF": "audio/aiff",
+    "MPEG": "video/mpeg",
+    "MPEG2": "video/mpeg",
+    "QTIME": "video/quicktime",
+    "AVI": "video/x-msvideo",
+    "PGP": "application/pgp-keys",
+    "X509": "application/pkix-cert",
+}
+
+
+def _isFormatType(value):
+    value = str(value)
+    return value.upper() in FORMAT_MEDIA_TYPES or "/" in value
+
 
 def _typeValues(line):
     """The line's TYPE values, lower-cased, with commas inside values split."""
@@ -527,15 +577,55 @@ class VCard4_0(VCard3_0):
     """
     vCard 4.0 behavior (RFC 6350).
 
-    For now this is vCard 3.0 behavior plus what's specific to 4.0 so far:
-    list parameters (TYPE, PID, SORT-AS) are split into values however they
-    were quoted, and written bare; instances sharing an ALTID count as one
-    toward cardinality.  vCard 4.0's own properties, URI values and
-    escaping come later.
+    vCard 3.0 behavior plus what's specific to 4.0 so far:
+
+    - Each property has a default value type (VCARD_4_0_VALUE_TYPES, e.g.
+      PHOTO and URL are URIs), so values that aren't text are never
+      backslash-escaped.  URI values are read as ``vobject.values.Uri``, GENDER and
+      CLIENTPIDMAP as ``Gender`` and ``ClientPidMap`` (a value
+      that doesn't parse stays a str).
+    - No ENCODING parameter.  A 3.0-style ``ENCODING=b`` value is read as
+      bytes; conforming writes it as a data: URI.
+    - List parameters (TYPE, PID, SORT-AS) are split into values however
+      they were quoted, and written bare.
+    - Instances sharing an ALTID count as one toward cardinality.
     """
 
     description = "vCard 4.0, defined in RFC 6350"
     versionString = "4.0"
+    encodingRules = encodings.VCARD_4_0
+
+    @classmethod
+    def defaultValueType(cls, line):
+        """The default value type of line's property: "text" unless listed."""
+        return VCARD_4_0_VALUE_TYPES.get(line.name.upper(), "text")
+
+    @classmethod
+    def valueType(cls, line):
+        """line's value type: its VALUE parameter, else the default."""
+        values = line.params.get("VALUE")
+        return str(values[0]).lower() if values else cls.defaultValueType(line)
+
+    @classmethod
+    def typedValue(cls, line):
+        """
+        Return line's (decoded, str) value as its value type's class, or the
+        value unchanged if it has no class here or doesn't parse.
+        """
+        value = line.value
+        if not isinstance(value, str) or type(value) is not str:  # pylint: disable=unidiomatic-typecheck
+            return value
+        kind = cls.valueType(line)
+        try:
+            if kind == "uri":
+                return Uri(value)
+            if kind == "gender":
+                return Gender(value)
+            if kind == "clientpidmap":
+                return ClientPidMap(value)
+        except ValueError:
+            pass
+        return value
 
     @staticmethod
     def _splitListParameters(line):
@@ -555,18 +645,60 @@ class VCard4_0(VCard3_0):
 
     @classmethod
     def after_read(cls, obj):
-        """Split list parameter values (see _splitListParameters())."""
+        """
+        Split list parameter values (see _splitListParameters()), and give
+        values their value type's class (see typedValue()).
+        """
         for line in obj.lines():
             params = cls._splitListParameters(line)
             if params is not None:
                 line.params = params
+            line.value = cls.typedValue(line)
+
+    @classmethod
+    def dataUri(cls, line):
+        """
+        Return (params, singletonparams, value) to write a base64 (3.0-style
+        ENCODING=b) line as a data: URI, or None if it isn't one to convert.
+        The media type comes from MEDIATYPE, else a format type (TYPE=JPEG,
+        or bare JPEG), else application/octet-stream; format types are
+        dropped from TYPE, other types kept.
+        """
+        if encodings.transferEncoding(line) != encodings.BASE64 or not isinstance(line.value, bytes):
+            return None
+        if cls.defaultValueType(line) != "uri":
+            return None
+        params = {k: list(v) for k, v in line.params.items() if k not in ("ENCODING", "VALUE")}
+        singles = [p for p in line.singletonparams if p.upper() not in encodings.BARE_ENCODINGS]
+        formats = [v for v in params.get("TYPE", []) if _isFormatType(v)] + [p for p in singles if _isFormatType(p)]
+        if params.get("MEDIATYPE"):
+            media_type = str(params["MEDIATYPE"][0])
+        elif formats:
+            first = str(formats[0])
+            media_type = first.lower() if "/" in first else FORMAT_MEDIA_TYPES[first.upper()]
+        else:
+            media_type = "application/octet-stream"
+        if "TYPE" in params:
+            params["TYPE"] = [v for v in params["TYPE"] if not _isFormatType(v)]
+            if not params["TYPE"]:
+                del params["TYPE"]
+        singles = [p for p in singles if not _isFormatType(p)]
+        return params, singles, Uri.from_data(line.value, media_type)
 
     @classmethod
     def conform(cls, obj, transfer_encoding="8bit", output="str", charset=None):
         """
-        Also split list parameter values given with commas in one value (as
-        built in code), so they're written bare: TYPE=work,voice.
+        Also write a 3.0-style ENCODING=b value of a URI property as a data:
+        URI (see dataUri()), and split list parameter values given with
+        commas in one value (as built in code), so they're written bare:
+        TYPE=work,voice.
         """
+        converted = []
+        for line in obj.lines():
+            data_uri = cls.dataUri(line)
+            if data_uri is not None:
+                converted.append((line, line.params, line.singletonparams, line.value))
+                line.params, line.singletonparams, line.value = data_uri
         undoParent = super().conform(obj, transfer_encoding, output, charset)
         saved = []
         for line in obj.lines():
@@ -579,6 +711,8 @@ class VCard4_0(VCard3_0):
             for line, params in reversed(saved):
                 line.params = params
             undoParent()
+            for line, params, singles, value in reversed(converted):
+                line.params, line.singletonparams, line.value = params, singles, value
 
         return undo
 

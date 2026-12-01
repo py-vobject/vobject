@@ -1588,13 +1588,19 @@ def newFromBehavior(name, id_=None):
 
 def isTextValue(line):
     """
-    Return True unless line's VALUE parameter names a type other than TEXT.
+    Return True unless line's value type is something other than TEXT.
 
-    Backslash escaping belongs to the TEXT value type only, so a value such
-    as VALUE=URI is read and written as it is, commas and all (#169).
+    The type is the VALUE parameter's, else the property's default where
+    the line's component behavior defines one (vCard 4.0: e.g. PHOTO and
+    URL are URIs), else TEXT.  Backslash escaping belongs to the TEXT value
+    type only, so a value such as a URI is read and written as it is,
+    commas and all (#169).
     """
     values = line.params.get("VALUE")
-    return not values or str(values[0]).upper() == "TEXT"
+    if values:
+        return str(values[0]).upper() == "TEXT"
+    default = getattr(getattr(line, "parentBehavior", None), "defaultValueType", None)
+    return default is None or default(line) == "text"
 
 
 def backslashEscape(s):

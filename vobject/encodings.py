@@ -288,7 +288,7 @@ class EncodingRules:
 
     def _advice(self, encoding):
         if encoding == BASE64:
-            return f"use ENCODING={self.base64}"
+            return f"use ENCODING={self.base64}" if self.base64 else "use a data: URI"
         if encoding == QUOTED_PRINTABLE:
             return "write the value without a transfer encoding"
         return "leave ENCODING out"
@@ -345,6 +345,8 @@ class EncodingRules:
         def is_bare(param):
             return param.upper() in BARE_ENCODINGS
 
+        if BASE64 in encodingsNamed(line) and not self.base64:
+            return None  # no base64 spelling in this version: left to the behavior
         if BASE64 in encodingsNamed(line):
             spelled_ok = any(str(v).upper() in self.allowed and kind(v) == BASE64 for v in values) or any(
                 p.upper() in self.bare and kind(p) == BASE64 for p in singles if is_bare(p)
@@ -368,6 +370,11 @@ VCARD_2_1 = EncodingRules(
     bare=BARE_ENCODINGS,
     base64="BASE64",
     always_respell_base64=False,
+)
+
+# vCard 4.0 has no ENCODING parameter: binary data goes in data: URIs.
+VCARD_4_0 = EncodingRules(
+    name="vCard 4.0", spec="RFC 6350 §5", allowed=(), bare=(), base64=None, always_respell_base64=False
 )
 
 VCARD_3_0 = EncodingRules(

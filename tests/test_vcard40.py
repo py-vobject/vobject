@@ -17,6 +17,13 @@ def _lines(card, name, **kwargs):
     return [line for line in card.serialize(**kwargs).split("\r\n") if line.startswith(name)]
 
 
+def _normal(line):
+    """A content line with its parameters in a fixed order, to compare lines."""
+    header, _, value = line.partition(":")
+    name, *params = header.split(";")
+    return (name, tuple(sorted(params)), value)
+
+
 # RFC 6350 section 8.
 RFC_EXAMPLE = (
     "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Simon Perreault\r\nN:Perreault;Simon;;;ing. jr,M.Sc.\r\n"
@@ -161,3 +168,144 @@ def test_types_and_preference(behavior, line, types, preference):
     card = _card(line, version=behavior.versionString)
     assert behavior.typesOf(card.tel) == types
     assert behavior.preferenceOf(card.tel) == preference
+
+
+# ------------------------------------------------- value types (step 4a)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "PHOTO:data:image/png;base64,iVBORw0KGgo=",
+        "URL:http://x/a,b;c",
+        "SOURCE:ldap://ldap.example.com/cn=Babs%20Jensen,%20o=Babsco,%20c=US",
+        "MEMBER:urn:uuid:03a0e51f-d1aa-4385-8a53-e29025acd8af",
+        "IMPP;PREF=1:xmpp:alice@example.com",
+        "GEO:geo:37.386013,-122.082932",
+        "KEY:http://www.example.com/keys/jdoe.cer",
+        "UID:urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6",
+        "RELATED;TYPE=friend:urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6",
+        "SOCIALPROFILE;SERVICE-TYPE=Mastodon:https://example.com/@a,b",
+        "CALURI:http://cal.example.com/calA;b",
+    ],
+)
+def test_uri_values_unescaped(line):
+    """URI values are written as they are (they used to get backslash escapes added)."""
+    card = _card(line)
+    name = line.split(":")[0].split(";")[0]
+    value = card.contents[name.lower()][0].value
+    assert type(value) is vobject.values.Uri
+    assert value == line.split(":", 1)[1]
+    assert _lines(card, name) == [line]
+
+
+@pytest.mark.parametrize("line", ["GENDER:M", "GENDER:M;Fellow", "GENDER:;it's complicated", r"GENDER:O;a\;b"])
+def test_gender(line):
+    card = _card(line)
+    assert type(card.gender.value) is vobject.values.Gender
+    assert _lines(card, "GENDER") == [line]
+
+
+def test_gender_parts():
+    card = _card("GENDER:O;intersex")
+    assert (card.gender.value.sex, card.gender.value.identity) == ("O", "intersex")
+
+
+def test_clientpidmap():
+    line = "CLIENTPIDMAP:1;urn:uuid:3df403f4-5924-4bb7-b077-3c711d9eb34b"
+    card = _card(line)
+    assert type(card.clientpidmap.value) is vobject.values.ClientPidMap
+    assert card.clientpidmap.value.source_id == 1
+    assert _lines(card, "CLIENTPIDMAP") == [line]
+
+
+def test_clientpidmap_that_doesnt_parse_stays_str():
+    card = _card("CLIENTPIDMAP:not a pid map")
+    assert type(card.clientpidmap.value) is str
+    assert _lines(card, "CLIENTPIDMAP", validate=False) == ["CLIENTPIDMAP:not a pid map"]
+
+
+@pytest.mark.parametrize(
+    "line", ["TEL;VALUE=uri:tel:+1-555-555-5555;ext=5", "KEY;VALUE=text:a, b", "RELATED;VALUE=text:Her sister, Jo"]
+)
+def test_value_parameter_overrides_default(line):
+    card = _card(line)
+    name = line.split(";")[0]
+    value = card.contents[name.lower()][0].value
+    if "VALUE=uri" in line:
+        assert type(value) is vobject.values.Uri
+    else:
+        assert type(value) is str
+    assert _lines(card, name) == [line.replace("a, b", "a\\, b").replace("sister, Jo", "sister\\, Jo")]
+
+
+def test_text_still_escaped():
+    card = _card(r"NOTE:a\, b\; c\nd")
+    assert card.note.value == "a, b; c\nd"
+    assert _lines(card, "NOTE") == [r"NOTE:a\, b\; c\nd"]
+
+
+def test_3_0_unchanged():
+    """3.0 has no default URI types: a URL is still text there."""
+    card = _card("URL:http://x/a,b", version="3.0")
+    assert type(card.url.value) is str
+    assert _lines(card, "URL") == ["URL:http://x/a\\,b"]
+
+
+# ------------------------------------------------- ENCODING in a 4.0 card
+
+
+@pytest.mark.parametrize(
+    "line,written",
+    [
+        ("PHOTO;ENCODING=b;TYPE=JPEG:/9j/4AAQ", "PHOTO:data:image/jpeg;base64,/9j/4AAQ"),
+        ("PHOTO;ENCODING=b;TYPE=JPEG,work:/9j/4AAQ", "PHOTO;TYPE=work:data:image/jpeg;base64,/9j/4AAQ"),
+        ("PHOTO;ENCODING=b;TYPE=image/png:iVBORw0KGgo=", "PHOTO:data:image/png;base64,iVBORw0KGgo="),
+        (
+            "PHOTO;ENCODING=b;MEDIATYPE=image/webp:UklGRg==",
+            "PHOTO;MEDIATYPE=image/webp:data:image/webp;base64,UklGRg==",
+        ),
+        ("LOGO;ENCODING=BASE64;GIF:R0lGODlh", "LOGO:data:image/gif;base64,R0lGODlh"),
+        ("SOUND;ENCODING=b;TYPE=WAVE:UklGRg==", "SOUND:data:audio/wav;base64,UklGRg=="),
+        ("KEY;ENCODING=b:aGk=", "KEY:data:application/octet-stream;base64,aGk="),
+    ],
+)
+def test_encoding_b_written_as_data_uri(line, written):
+    card = _card(line)
+    name = line.split(";")[0]
+    prop = card.contents[name.lower()][0]
+    assert isinstance(prop.value, bytes)
+    assert _lines(card, name) == [written]
+    assert vobject.readOne(card.serialize()).contents[name.lower()][0].value.data == prop.value
+    # Undone afterwards; written as read without conforming; an error when checking.
+    assert isinstance(prop.value, bytes) and "ENCODING" in prop.params
+    assert [_normal(x) for x in _lines(card, name, conform=False, validate=False)] == [_normal(line)]
+    with pytest.raises(ValidateError, match="isn't allowed on .* in vCard 4.0; use a data: URI"):
+        card.serialize(conform=False)
+    with pytest.raises(ValidateError):
+        vobject.readOne(_card(line).serialize(conform=False, validate=False), validate=True)
+
+
+# ------------------------------------------------------------- the factory
+
+
+def test_vcard_factory_4_0():
+    card = vobject.vCard(version="4.0")
+    card.add("fn").value = "x"
+    photo = card.add("photo")
+    photo.value = "data:image/png;base64,iVBORw0KGgo="
+    lines = card.serialize().split("\r\n")
+    assert lines[:2] == ["BEGIN:VCARD", "VERSION:4.0"]
+    assert "PHOTO:data:image/png;base64,iVBORw0KGgo=" in lines
+    assert card.behavior is VCard4_0
+
+
+@pytest.mark.parametrize("text", [RFC_EXAMPLE, ETESYNC])
+def test_samples_round_trip_unchanged(text):
+    """Every input line comes back, unchanged apart from folding and order."""
+
+    def lines_of(t):
+        return {_normal(line.replace('"', "")) for line in t.replace("\r\n ", "").split("\r\n") if line}
+
+    out = vobject.readOne(text).serialize()
+    assert lines_of(text) - lines_of(out) == set()
