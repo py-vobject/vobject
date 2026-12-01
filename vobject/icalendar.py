@@ -2060,9 +2060,7 @@ def localUntil(rule, offsetfrom):
 
 
 def dateTimeToString(dateTime, convertToUTC=False) -> str:
-    """
-    Ignore tzinfo unless convertToUTC.  Output string.
-    """
+    """Format a DATE-TIME, optionally converting it to UTC first."""
     if dateTime.tzinfo and convertToUTC:
         dateTime = dateTime.astimezone(utc)
 
@@ -2457,15 +2455,36 @@ def getTransition(transitionTo, year, tzinfo):
             return uncorrected + datetime.timedelta(hours=1)
 
 
-def tzinfo_eq(tzinfo1, tzinfo2, startYear=2000, endYear=2020):
-    """
-    Compare offsets and DST transitions from startYear to endYear.
+def tzinfo_eq(tzinfo1, tzinfo2, startYear=None, endYear=None):
+    """Compare identical zones or known fixed-offset zones by default.
+
+    If either year is supplied, compare offsets and transitions in that range.
+    An omitted start or end year defaults to 2000 or 2020, respectively.
     """
     if tzinfo1 == tzinfo2:
         return True
-    elif tzinfo1 is None or tzinfo2 is None:
+    if tzinfo1 is None or tzinfo2 is None:
         return False
+    if startYear is not None or endYear is not None:
+        return _tzinfo_eq_in_years(
+            tzinfo1, tzinfo2, 2000 if startYear is None else startYear, 2020 if endYear is None else endYear
+        )
 
+    fixed_types = (datetime.timezone, tz.tzoffset, tz.tzutc, type(getattr(pytz, "UTC", None)))
+    utc_zone_keys = {"UTC", "Etc/UTC", "Etc/GMT", "GMT"}
+    for zone in (tzinfo1, tzinfo2):
+        if not isinstance(zone, fixed_types) and not (
+            isinstance(zone, zoneinfo.ZoneInfo) and zone.key in utc_zone_keys
+        ):
+            return False
+    try:
+        offsets = tzinfo1.utcoffset(None), tzinfo2.utcoffset(None)
+    except (TypeError, ValueError):
+        return False
+    return offsets[0] is not None and offsets[0] == offsets[1]
+
+
+def _tzinfo_eq_in_years(tzinfo1, tzinfo2, startYear, endYear):
     def offset_at(tzinfo, dt, is_dst=False):
         try:
             return tzinfo.utcoffset(dt.replace(fold=1))
