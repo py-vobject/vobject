@@ -82,8 +82,6 @@ def test_charset_needs_bytes_output():
 def test_corpus_bytes_equal_utf_8_str():
     """Where everything is UTF-8, bytes output is the str output encoded."""
     for card in vobject.readComponents(radicale_1238_3):
-        if hasattr(card, "org") and any(isinstance(v, list) for v in card.org.value):
-            continue  # ORG with a comma can't be serialized yet
         assert card.serialize_to_bytes() == card.serialize().encode("utf-8")
 
 

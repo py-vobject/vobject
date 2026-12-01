@@ -384,3 +384,53 @@ def test_list_and_structured_values_still_split():
     assert card.categories.value == ["a", "b,c"]
     assert card.adr.value.street == ["1 Main St", "Apt 2"]
     assert card.org.value == ["Org", "Unit"]
+
+
+@pytest.mark.parametrize(
+    "version,org,value,written",
+    [
+        ("3.0", "Acme\\, Inc;Sales", ["Acme, Inc", "Sales"], "ORG:Acme\\, Inc;Sales"),
+        ("3.0", "Acme, Inc;Sales", ["Acme, Inc", "Sales"], "ORG:Acme\\, Inc;Sales"),
+        ("4.0", "Acme, Inc;Sales", ["Acme, Inc", "Sales"], "ORG:Acme\\, Inc;Sales"),
+        ("2.1", "Acme, Inc;Sales", ["Acme, Inc", "Sales"], "ORG:Acme, Inc;Sales"),
+        ("2.1", r"A\;B;C", ["A;B", "C"], r"ORG:A\;B;C"),
+        ("3.0", "Solo", ["Solo"], "ORG:Solo"),
+    ],
+)
+def test_org_components_are_text(version, org, value, written):
+    """
+    ORG components are single text values in every version: a comma is
+    part of the text, so ORG with an unescaped comma reads as a string and
+    serializes (it used to give a nested list that raised NativeError).
+    """
+    card = vobject.readOne(_vcard(version, f"ORG:{org}"))
+    assert card.org.value == value
+    assert _lines(card, "ORG") == [written]
+    assert vobject.readOne(card.serialize()).org.value == value
+
+
+def test_org_list_component_from_code_joined():
+    """A component built as a list (as the old parser gave) is joined with commas."""
+    card = vobject.readOne(_vcard("3.0", "ORG:x"))
+    card.org.value = [["Acme", " Inc"], "Sales"]
+    assert _lines(card, "ORG") == ["ORG:Acme\\, Inc;Sales"]
+
+
+@pytest.mark.parametrize(
+    "line,attribute,value",
+    [("N:Smith, Jr;John;;;", "family", "Smith, Jr"), ("ADR:;;1 Main St, Apt 2;Town;;;", "street", "1 Main St, Apt 2")],
+)
+def test_2_1_name_and_address_components_are_text(line, attribute, value):
+    """vCard 2.1's N and ADR components aren't lists: a comma is text."""
+    text = _vcard("2.1", line)
+    if line.startswith("N:"):
+        text = text.replace("N:x;;;;\r\n", "", 1)  # _vcard() adds its own N
+    card = vobject.readOne(text)
+    prop = card.n if line.startswith("N:") else card.adr
+    assert getattr(prop.value, attribute) == value
+    assert _lines(card, line.split(":")[0] + ":") == [line]
+
+
+def test_3_0_name_and_address_components_are_lists():
+    card = vobject.readOne(_vcard("3.0", "ADR:;;1 Main St,Apt 2;Town;;;"))
+    assert card.adr.value.street == ["1 Main St", "Apt 2"]

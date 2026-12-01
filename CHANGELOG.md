@@ -106,6 +106,15 @@ vobject 1.0.0 (unreleased)
   now excludes the occurrence on that day, and a DATE-valued RDATE
   adds one at DTSTART's time of day (it used to add midnight or raise
   `TypeError` when DTSTART had a timezone) (#68).
+* `ORG` components are single text values, as in every vCard version: a
+  comma in a component is part of the text, so `ORG:Acme, Inc;Sales`
+  reads as `["Acme, Inc", "Sales"]` and can be serialized, instead of
+  giving a nested list that raised `NativeError` (written by vCard 2.1,
+  which doesn't escape commas, and by many 3.0 producers).  A component
+  given as a list is joined with commas when written.
+* vCard 2.1 `N` and `ADR` components are single text values too (only
+  3.0 and 4.0 have comma-separated lists there), so `N:Smith, Jr;John`
+  reads with the family name `"Smith, Jr"`.
 * New `serialize_to_bytes()` writes each property's value in its own
   `CHARSET`, so vCard 2.1 8BIT values in ISO-8859-1 or Shift_JIS, and
   cards that mix charsets, are written correctly (#84).
