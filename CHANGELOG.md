@@ -106,6 +106,31 @@ vobject 1.0.0 (unreleased)
   now excludes the occurrence on that day, and a DATE-valued RDATE
   adds one at DTSTART's time of day (it used to add midnight or raise
   `TypeError` when DTSTART had a timezone) (#68).
+* New `serialize_to_bytes()` writes each property's value in its own
+  `CHARSET`, so vCard 2.1 8BIT values in ISO-8859-1 or Shift_JIS, and
+  cards that mix charsets, are written correctly (#84).
+  * It returns `bytes`, or appends to a `bytearray`, or writes to a binary
+    stream, given as `buf`.  `serialize(buf=...)` also accepts a binary
+    stream or a `bytearray`, rather than raising `TypeError` for folded or
+    quoted-printable lines.
+  * Lines are folded at 75 octets of the charset they're written in,
+    never splitting a multi-byte character.
+  * A value its `CHARSET` can't encode raises `VObjectError`.
+  * The new `serialize_to_str()` always returns `str`.  `serialize()`
+    still returns `str`, which is meant to be encoded as UTF-8; it may
+    return `bytes` in 2.0.
+* The new `charset=` argument of `readOne()`, `readComponents()` and
+  `serialize_to_bytes()` gives the whole object's charset, as in a MIME
+  `Content-Type`: it's used for vCard 3.0 cards, and for vCard 2.1 values
+  without their own `CHARSET`.  It must be ASCII-compatible.  vCard 4.0
+  and iCalendar are always UTF-8: there it's ignored, or raises
+  `ValueError` with `validate=True`.
+* vCard 3.0 has no per-property `CHARSET` parameter (RFC 2426 removed
+  vCard 2.1's).  `serialize()` now leaves it out and writes the value in
+  the object's charset, and `validate()` reports it.  With
+  `conform=False, validate=False` it's written as it is.
+* `validate()` reports a non-ASCII parameter value in a vCard 2.1 card,
+  which 2.1 doesn't allow.
 * `readOne()` and `readComponents()` accept `bytes`, `bytearray` and binary
   streams (such as a file opened with `"rb"`), so each property's value is
   decoded with its own `CHARSET` (#70, #84).

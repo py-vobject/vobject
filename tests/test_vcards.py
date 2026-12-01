@@ -149,8 +149,8 @@ def _vcard(version, *lines):
     )
 
 
-def _lines(card, name):
-    return [line for line in card.serialize().split("\r\n") if line.startswith(name)]
+def _lines(card, name, **kwargs):
+    return [line for line in card.serialize(**kwargs).split("\r\n") if line.startswith(name)]
 
 
 @pytest.mark.parametrize("encoding", ["8BIT", "7BIT"])
@@ -295,12 +295,16 @@ def test_quoted_printable_bad_charset_falls_back(line, caplog):
 def test_base64_text_with_charset_is_text(version, line):
     """
     A base64 text property with a CHARSET decodes to text, not bytes, and
-    is written back the same way.
+    is written back the same way.  (vCard 3.0 has no per-property CHARSET,
+    so conforming drops it there; the value is UTF-8 either way.)
     """
     card = vobject.readOne(_vcard(version, line))
     assert card.note.value == "Café"
     name, _, value = line.partition(":")
     params = sorted(name.split(";")[1:], key=lambda p: p.split("=")[0])
+    assert _lines(card, "NOTE", conform=False, validate=False) == [";".join(["NOTE"] + params) + ":" + value]
+    if version == "3.0":
+        params = [p for p in params if not p.startswith("CHARSET")]
     assert _lines(card, "NOTE") == [";".join(["NOTE"] + params) + ":" + value]
 
 

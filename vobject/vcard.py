@@ -5,6 +5,7 @@ import logging
 
 from . import behavior, encodings
 from .base import (
+    ByteSink,
     Component,
     ContentLine,
     ValidateError,
@@ -237,6 +238,9 @@ class VCard3_0(VCardBehavior):
     isComponent = True
     sortFirst = ("version", "prodid", "uid")
     encodingRules = encodings.VCARD_3_0
+    # RFC 2426 eliminated vCard 2.1's per-property CHARSET: a 3.0 object
+    # has one charset, set outside it (the MIME Content-Type).
+    charsetParameterAllowed = False
     knownChildren = {
         "N": (0, 1, None),  # min, max, behaviorRegistry id
         "FN": (1, None, None),
@@ -268,40 +272,51 @@ class VCard3_0(VCardBehavior):
     @classmethod
     def validate(cls, obj, raiseException=False, complainUnrecognized=False):
         """
-        Also check each property's ENCODING against this version's rules.
+        Also check each property's ENCODING against this version's rules,
+        and (in 3.0) that no property has its own CHARSET.
         """
         if isinstance(obj, Component):
             for line in obj.lines():
-                for _code, message, _fixable in cls.encodingRules.problems(line):
+                messages = [message for _code, message, _fixable in cls.encodingRules.problems(line)]
+                if not cls.charsetParameterAllowed and "CHARSET" in line.params:
+                    messages.append(
+                        f"CHARSET isn't allowed on {line.name} in vCard {cls.versionString}: the charset is "
+                        "the whole object's (RFC 2426, which eliminated vCard 2.1's CHARSET parameter)"
+                    )
+                if messages:
                     if raiseException:
-                        raise ValidateError(message, line.lineNumber)
+                        raise ValidateError(messages[0], line.lineNumber)
                     return False
         return super().validate(obj, raiseException, complainUnrecognized)
 
     @classmethod
-    def conform(cls, obj, transfer_encoding="8bit"):
+    def conform(cls, obj, transfer_encoding="8bit", output="str", charset=None):
         """
-        Respell each property's ENCODING the way this version writes it.
+        Respell each property's ENCODING the way this version writes it,
+        and (in 3.0) drop a property's own CHARSET: the value is then written
+        in the object's charset (UTF-8, or serialize()'s charset).
         """
         saved = []
         for line in obj.lines():
             conformed = cls.encodingRules.conformed(line)
-            if conformed is None:
+            drop_charset = not cls.charsetParameterAllowed and "CHARSET" in line.params
+            if conformed is None and not drop_charset:
                 continue
-            values, singles = conformed
-            saved.append((line, line.params.get("ENCODING"), line.singletonparams))
-            if values is None:
-                line.params.pop("ENCODING", None)
-            else:
-                line.params["ENCODING"] = values
-            line.singletonparams = singles
-
-        def undo():
-            for line, values, singles in saved:
+            saved.append((line, {k: list(v) for k, v in line.params.items()}, line.singletonparams))
+            if conformed is not None:
+                values, singles = conformed
                 if values is None:
                     line.params.pop("ENCODING", None)
                 else:
                     line.params["ENCODING"] = values
+                line.singletonparams = singles
+            if drop_charset:
+                del line.params["CHARSET"]
+
+        def undo():
+            for line, params, singles in reversed(saved):
+                line.params.clear()
+                line.params.update(params)
                 line.singletonparams = singles
 
         return undo
@@ -323,6 +338,7 @@ class VCard2_1(VCard3_0):
     description = "vCard 2.1, defined in the versit Consortium specification"
     versionString = "2.1"
     encodingRules = encodings.VCARD_2_1
+    charsetParameterAllowed = True
 
     @staticmethod
     def textProblems(line):
@@ -353,11 +369,12 @@ class VCard2_1(VCard3_0):
     @classmethod
     def validate(cls, obj, raiseException=False, complainUnrecognized=False):
         """
-        Also check that each text value can be carried by its ENCODING.
+        Also check that each text value can be carried by its ENCODING, and
+        that parameter values are ASCII (2.1 has no way to encode others).
         """
         if isinstance(obj, Component):
             for line in obj.lines():
-                problem = cls.textProblems(line)
+                problem = cls.textProblems(line) or cls.parameterProblems(line)
                 if problem is not None:
                     if raiseException:
                         raise ValidateError(problem[1], line.lineNumber)
@@ -365,10 +382,24 @@ class VCard2_1(VCard3_0):
         return super().validate(obj, raiseException, complainUnrecognized)
 
     @staticmethod
-    def neededEncoding(line, transfer_encoding):
+    def parameterProblems(line):
+        """
+        Return (code, message) if a parameter value isn't ASCII, which vCard
+        2.1 doesn't allow and can't encode; else None.
+        """
+        values = [str(v) for vs in line.params.values() for v in vs] + list(line.singletonparams)
+        if any(not value.isascii() for value in values):
+            return ("param-not-ascii", f"{line.name} has a non-ASCII parameter value, which vCard 2.1 doesn't allow")
+        return None
+
+    @staticmethod
+    def neededEncoding(line, transfer_encoding, output="str"):
         """
         Return the ENCODING ("QUOTED-PRINTABLE" or "8BIT") line's text needs
-        to be written correctly as a str, or None if it's fine as it is.
+        to be written correctly, or None if it's fine as it is.  For str
+        output, non-ASCII text in a CHARSET other than UTF-8 needs
+        QUOTED-PRINTABLE (a str result is encoded as UTF-8); bytes output can
+        write it raw.
         """
         text = textOf(line)
         if not text or encodings.transferEncoding(line) is not None:
@@ -379,7 +410,8 @@ class VCard2_1(VCard3_0):
         if not newline and text.isascii():
             return None
         charset = line.params.get("CHARSET", [None])[0]
-        if newline or transfer_encoding == "qp" or (charset and not isUtf8OrAscii(charset)):
+        non_utf8 = output == "str" and charset and not isUtf8OrAscii(charset)
+        if newline or transfer_encoding == "qp" or non_utf8:
             return encodings.QUOTED_PRINTABLE
         labels = [str(v).upper() for v in line.params.get("ENCODING", [])]
         labels += [p.upper() for p in line.singletonparams]
@@ -388,25 +420,26 @@ class VCard2_1(VCard3_0):
         return "8BIT"
 
     @classmethod
-    def conform(cls, obj, transfer_encoding="8bit"):
+    def conform(cls, obj, transfer_encoding="8bit", output="str", charset=None):
         """
         Also give text values the ENCODING and CHARSET vCard 2.1 needs:
-        QUOTED-PRINTABLE for a line break, for a non-UTF-8 CHARSET (a str
-        result is encoded as UTF-8), or when transfer_encoding is "qp";
-        otherwise 8BIT for non-ASCII text.  CHARSET=UTF-8 is added only to
-        non-ASCII lines without one.
+        QUOTED-PRINTABLE for a line break, for a non-UTF-8 CHARSET with str
+        output (a str result is encoded as UTF-8), or when transfer_encoding
+        is "qp"; otherwise 8BIT for non-ASCII text.  CHARSET=UTF-8 is added
+        only to non-ASCII lines without one, and not when an object charset
+        is given (the value is written in it).
         """
-        undoSpellings = super().conform(obj, transfer_encoding)
+        undoSpellings = super().conform(obj, transfer_encoding, output, charset)
         saved = []
         for line in obj.lines():
-            needed = cls.neededEncoding(line, transfer_encoding)
+            needed = cls.neededEncoding(line, transfer_encoding, output)
             if needed is None:
                 continue
             saved.append((line, {k: list(v) for k, v in line.params.items()}, line.singletonparams))
             values = [v for v in line.params.get("ENCODING", []) if str(v).upper() not in ("8BIT", "7BIT")]
             line.params["ENCODING"] = values + [needed]
             line.singletonparams = [p for p in line.singletonparams if p.upper() not in ("8BIT", "7BIT")]
-            if "CHARSET" not in line.params and not textOf(line).isascii():
+            if charset is None and "CHARSET" not in line.params and not textOf(line).isascii():
                 line.params["CHARSET"] = ["UTF-8"]
 
         def undo():
@@ -422,12 +455,13 @@ class VCard2_1(VCard3_0):
     def serialize(cls, obj, buf, lineLength, validate=True, *args, **kwargs):
         """
         With conform=False, raise for a value vCard 2.1 can't write as it
-        is in a str: a line break without QUOTED-PRINTABLE, or non-ASCII
+        is: a line break without QUOTED-PRINTABLE, or (in a str) non-ASCII
         text in a CHARSET other than UTF-8 without it.
         """
         if not kwargs.get("conform", True):
+            output = "bytes" if isinstance(buf, ByteSink) else "str"
             for line in obj.lines():
-                if cls.neededEncoding(line, "8bit") == encodings.QUOTED_PRINTABLE:
+                if cls.neededEncoding(line, "8bit", output) == encodings.QUOTED_PRINTABLE:
                     raise VObjectError(
                         f"{line.name} can't be written as it is in vCard 2.1: it needs "
                         "ENCODING=QUOTED-PRINTABLE; serialize with conform=True to add it",

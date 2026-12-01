@@ -221,10 +221,25 @@ class VBase:
         add_implicit=True,
         conform=True,
         transfer_encoding="8bit",
+        charset=None,
         **kwargs,
     ):
         """
         Serialize to buf if it exists, otherwise return a string.
+
+        buf may be a text stream, or (for bytes output) a binary stream or a
+        bytearray, which is appended to; buf is returned.  A returned str is
+        meant to be encoded as UTF-8 (if it's all ASCII, as with 7BIT,
+        quoted-printable or base64, any ASCII-compatible encoding gives the
+        same bytes).  In 2.0, serialize() is expected to return bytes; use
+        serialize_to_str() or serialize_to_bytes() to choose explicitly.
+
+        For bytes output, each property's value is written in its CHARSET;
+        charset is the object's charset (as in a MIME Content-Type), used for
+        vCard 3.0 cards and for vCard 2.1 values without a CHARSET, instead
+        of UTF-8.  It must be ASCII-compatible (ValueError otherwise), and
+        doesn't apply to vCard 4.0 or iCalendar, which are UTF-8: there it's
+        ignored, or raises ValueError when validate is True.
 
         Use self.behavior.serialize if behavior exists.
 
@@ -241,15 +256,33 @@ class VBase:
         """
         if transfer_encoding not in ("8bit", "qp"):
             raise ValueError(f'transfer_encoding must be "8bit" or "qp", not {transfer_encoding!r}')
-        # Pass the flags only when off, for behaviors that don't take them.
-        flags = {k: False for k, v in (("add_implicit", add_implicit), ("conform", conform)) if not v}
         if not behavior:
             behavior = self.behavior
+        options = {"add_implicit": add_implicit, "conform": conform, "transfer_encoding": transfer_encoding}
+        if not isinstance(buf, ByteSink) and (isinstance(buf, bytearray) or isBinaryStream(buf)):
+            # Bytes output: serialize into a ByteSink, then copy it to buf.
+            sink = ByteSink(objectCharset(behavior, charset, validate))
+            self.serialize(sink, lineLength, validate, behavior, *args, **options, **kwargs)
+            if isinstance(buf, bytearray):
+                buf.extend(sink.getvalue())
+            else:
+                buf.write(sink.getvalue())
+            return buf
+        if charset is not None:
+            raise ValueError("charset= is only for bytes output (serialize_to_bytes(), or a binary buf)")
+        output = "bytes" if isinstance(buf, ByteSink) else "str"
+        object_charset = buf.charset if isinstance(buf, ByteSink) else None
 
+        # Pass the flags only when off, for behaviors that don't take them.
+        flags = {k: False for k, v in (("add_implicit", add_implicit), ("conform", conform)) if not v}
         if behavior:
             if DEBUG:
                 logger.debug("serializing %s with behavior %s", self.name, self.behavior)
-            undo = behavior.conform(self, transfer_encoding=transfer_encoding) if conform else None
+            undo = (
+                behavior.conform(self, transfer_encoding=transfer_encoding, output=output, charset=object_charset)
+                if conform
+                else None
+            )
             try:
                 return behavior.serialize(self, buf, lineLength, validate, *args, **flags, **kwargs)
             finally:
@@ -259,6 +292,119 @@ class VBase:
             if DEBUG:
                 logger.debug("serializing %s without behavior", self.name)
             return defaultSerialize(self, buf, lineLength, add_implicit=add_implicit, conform=conform)
+
+    def serialize_to_bytes(
+        self,
+        buf=None,
+        lineLength=75,
+        validate=True,
+        behavior=None,
+        *,
+        add_implicit=True,
+        conform=True,
+        transfer_encoding="8bit",
+        charset=None,
+    ):
+        """
+        Serialize to bytes; see serialize() for the arguments.
+
+        With no buf, return the bytes.  buf may be a bytearray, which is
+        appended to, or a binary stream (such as io.BytesIO, or a file opened
+        with "wb"), which is written to; buf is returned.
+        """
+        options = {
+            "add_implicit": add_implicit,
+            "conform": conform,
+            "transfer_encoding": transfer_encoding,
+            "charset": charset,
+        }
+        if buf is None:
+            out = bytearray()
+            self.serialize(out, lineLength, validate, behavior, **options)
+            return bytes(out)
+        if isinstance(buf, bytearray) or isBinaryStream(buf):
+            return self.serialize(buf, lineLength, validate, behavior, **options)
+        raise TypeError(f"buf must be a bytearray or a binary stream, not {type(buf).__name__}")
+
+    def serialize_to_str(
+        self, lineLength=75, validate=True, behavior=None, *, add_implicit=True, conform=True, transfer_encoding="8bit"
+    ):
+        """
+        Serialize to a str, meant to be encoded as UTF-8; see serialize().
+        Unlike serialize(), whose result is expected to become bytes in 2.0,
+        this always returns a str.
+        """
+        return self.serialize(
+            None,
+            lineLength,
+            validate,
+            behavior,
+            add_implicit=add_implicit,
+            conform=conform,
+            transfer_encoding=transfer_encoding,
+        )
+
+
+class ByteSink(io.BytesIO):
+    """
+    Where serialize() writes bytes output.  charset is the object's charset
+    (see serialize()), or None for UTF-8.
+    """
+
+    def __init__(self, charset=None):
+        super().__init__()
+        self.charset = charset
+
+
+def isBinaryStream(buf):
+    """Return True if buf is a binary stream (one that takes bytes)."""
+    if buf is None or type(buf) is io.StringIO:  # pylint: disable=unidiomatic-typecheck
+        return False  # the common cases, without the slower ABC checks
+    return isinstance(buf, (io.RawIOBase, io.BufferedIOBase))
+
+
+# Bytes that must mean the same as in ASCII for a charset to be usable for a
+# whole vCard or iCalendar object: the grammar's delimiters, CR, LF, space.
+_ASCII_PROBE = ':;=,."\r\n \tBEGIN'
+
+
+def checkCharset(charset):
+    """
+    Raise ValueError unless charset is known and ASCII-compatible (writes
+    the delimiters, CR, LF and space as their ASCII bytes): EBCDIC, UTF-16
+    or UTF-32 can't express a vCard or iCalendar object.
+    """
+    try:
+        compatible = _ASCII_PROBE.encode(charset) == _ASCII_PROBE.encode("ascii")
+    except LookupError as ex:
+        raise ValueError(f"unknown charset {charset!r}") from ex
+    except UnicodeEncodeError:
+        compatible = False
+    if not compatible:
+        raise ValueError(f"charset {charset!r} isn't ASCII-compatible, so it can't be used for a whole object")
+    return charset
+
+
+def charsetAppliesTo(name, version):
+    """The object charset applies to vCard 2.1 and 3.0 (4.0 and iCalendar are UTF-8)."""
+    return str(name).upper() == "VCARD" and version in ("2.1", "3.0")
+
+
+def objectCharset(behavior, charset, validate):
+    """
+    Return the object charset to use for serializing with behavior: charset
+    if it applies (vCard 2.1 or 3.0), else None.  Raises ValueError for a
+    charset that isn't ASCII-compatible, or, when validate is True, one
+    given for an object it doesn't apply to.
+    """
+    if charset is None:
+        return None
+    checkCharset(charset)
+    if charsetAppliesTo(getattr(behavior, "name", ""), getattr(behavior, "versionString", None)):
+        return charset
+    if validate:
+        raise ValueError(f"charset= doesn't apply to {getattr(behavior, 'name', 'this object')}, which is UTF-8")
+    return None
 
 
 def toVName(name, stripNum=0, upper=False):
@@ -1008,7 +1154,13 @@ def foldOneLine(outbuf, input_, lineLength=75):
     broken across lines
 
     TO-DO: This all seems odd. Is it still needed, especially in python3?
+
+    For bytes output (a ByteSink or binary stream), the line is written as
+    UTF-8 bytes; see foldBytes().
     """
+    if isinstance(outbuf, ByteSink) or isBinaryStream(outbuf):
+        foldBytes(outbuf, [(input_, "utf-8")], lineLength)
+        return
 
     def write_to_outbuf(text):
         # TODO: remove py2
@@ -1046,6 +1198,52 @@ def foldOneLine(outbuf, input_, lineLength=75):
             counter += size
             start += 1
     write_to_outbuf(text="\r\n")
+
+
+def foldBytes(outbuf, parts, lineLength=75, line=None):
+    """
+    Write one logical line as bytes, folded so no physical line is longer
+    than lineLength octets.
+
+    parts is a list of (text, charset): e.g. the header in UTF-8 and the
+    value in its CHARSET.  Folding counts each character's octets in its own
+    charset and only falls between characters, so a multi-byte character
+    is never split.  A character a charset can't encode raises VObjectError.
+    """
+    pieces = []
+    total = 0
+    for text, charset in parts:
+        try:
+            data = text.encode(charset)
+        except (LookupError, UnicodeEncodeError) as ex:
+            name = line.name if line is not None else "line"
+            number = line.lineNumber if line is not None else None
+            raise VObjectError(f"Can't encode {name} as {charset}: {ex}", number) from ex
+        pieces.append((text, charset, data))
+        total += len(data)
+    if total < lineLength:
+        outbuf.write(b"".join(data for _, _, data in pieces) + b"\r\n")
+        return
+    counter = 0
+    for text, charset, data in pieces:
+        if len(data) == len(text):
+            # One octet per character: no character can be split.
+            sizes = None
+        else:
+            encoder = codecs.getincrementalencoder(charset)()
+            sizes = [encoder.encode(char) for char in text]
+            tail = encoder.encode("", final=True)
+            if tail:
+                sizes[-1] += tail
+        chunks = data if sizes is None else sizes
+        for chunk in chunks:
+            chunk = bytes([chunk]) if isinstance(chunk, int) else chunk
+            if counter + len(chunk) > lineLength:
+                outbuf.write(b"\r\n ")
+                counter = 1  # one for the space
+            outbuf.write(chunk)
+            counter += len(chunk)
+    outbuf.write(b"\r\n")
 
 
 def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
@@ -1092,10 +1290,25 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
             except (UnicodeDecodeError, UnicodeEncodeError):
                 s.write(f";{key}={paramstr.encode('utf-8')}")
         s.write(":")
+        binary = isinstance(outbuf, ByteSink)
+        default_charset = (outbuf.charset if binary else None) or "utf-8"
         try:
-            if encodings.transferEncoding(obj) == encodings.QUOTED_PRINTABLE:
-                encoded = encodings.encodeQuotedPrintable(obj, obj.value)
-                encodings.foldQuotedPrintable(outbuf, s.getvalue(), encoded)
+            transfer = encodings.transferEncoding(obj)
+            if transfer == encodings.QUOTED_PRINTABLE:
+                encoded = encodings.encodeQuotedPrintable(obj, obj.value, default_charset)
+                if binary:
+                    text = io.StringIO()
+                    encodings.foldQuotedPrintable(text, s.getvalue(), encoded)
+                    outbuf.write(text.getvalue().encode("utf-8"))
+                else:
+                    encodings.foldQuotedPrintable(outbuf, s.getvalue(), encoded)
+            elif binary:
+                value = obj.value
+                if isinstance(value, str) and ("\n" in value or "\r" in value):
+                    raise VObjectError(f"{obj.name} has a line break that can't be written", obj.lineNumber)
+                # Base64 is ASCII; other values are written in their CHARSET.
+                charset = "ascii" if transfer is not None else obj.params.get("CHARSET", [default_charset])[0]
+                foldBytes(outbuf, [(s.getvalue(), "utf-8"), (str(value), charset)], lineLength, obj)
             else:
                 if isinstance(obj.value, str) and ("\n" in obj.value or "\r" in obj.value):
                     # A raw line break would end the line early, so the rest
@@ -1157,7 +1370,10 @@ def readInput(streamOrString):
     UTF-16 or UTF-32 one means the whole input is decoded with it first
     (and then treated as text).
     """
-    data = streamOrString if isinstance(streamOrString, (str, bytes, bytearray)) else streamOrString.read()
+    if isinstance(streamOrString, (str, bytes, bytearray, memoryview)):
+        data = streamOrString
+    else:
+        data = streamOrString.read()
     if isinstance(data, str):
         return data.encode("utf-8", "surrogateescape"), True
     data = bytes(data)
@@ -1182,6 +1398,7 @@ def readComponents(
     allowQP=False,  # pylint: disable=unused-argument
     max_nesting=DEFAULT_MAX_NESTING,
     fallback_charsets=None,
+    charset=None,
 ):
     """
     Generate one Component at a time from a stream.
@@ -1196,11 +1413,27 @@ def readComponents(
     or raises ParseError when validate is True.  With str input, values
     without a transfer encoding are already text, and CHARSET is ignored
     for them.  allowQP is accepted and ignored.
+
+    charset is the object's charset, as in a MIME Content-Type, for bytes
+    input: it's used for vCard 3.0 cards, and for vCard 2.1 values without
+    their own CHARSET, before UTF-8.  It must be ASCII-compatible
+    (ValueError otherwise).  For vCard 4.0 and iCalendar, which are UTF-8,
+    it's ignored, or raises ValueError when validate is True.  It's ignored
+    for str input, which is already text.
     """
+    if charset is not None:
+        checkCharset(charset)
     data, from_str = readInput(streamOrString)
 
     def decode(component):
-        encodings.decodeComponent(component, from_str, fallback_charsets, strict=validate)
+        object_charset = None
+        if charset is not None and not from_str:
+            version = next((line.value for line in component.lines() if line.name == "VERSION"), None)
+            if charsetAppliesTo(component.name, version):
+                object_charset = charset
+            elif validate:
+                raise ValueError(f"charset= doesn't apply to {component.name} {version or ''}, which is UTF-8")
+        encodings.decodeComponent(component, from_str, fallback_charsets, strict=validate, charset=object_charset)
 
     try:
         stack = Stack()
@@ -1269,13 +1502,23 @@ def readComponents(
         raise
 
 
-def readOne(stream, validate=False, transform=True, ignoreUnreadable=False, allowQP=False, fallback_charsets=None):
+def readOne(
+    stream, validate=False, transform=True, ignoreUnreadable=False, allowQP=False, fallback_charsets=None, charset=None
+):
     """
     Return the first component from stream (see readComponents()).
     """
     try:
         return next(
-            readComponents(stream, validate, transform, ignoreUnreadable, allowQP, fallback_charsets=fallback_charsets)
+            readComponents(
+                stream,
+                validate,
+                transform,
+                ignoreUnreadable,
+                allowQP,
+                fallback_charsets=fallback_charsets,
+                charset=charset,
+            )
         )
     except StopIteration:
         # An empty (or whitespace-only) stream yields no components; report it
