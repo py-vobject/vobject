@@ -116,6 +116,19 @@ vobject 1.0.0 (unreleased)
   * Properties sharing an `ALTID` (alternative representations, such as
     translations) count as one toward cardinality, so two `N;ALTID=1`
     lines in different languages validate (RFC 6350 section 5.4).
+  * Each property has its RFC 6350 default value type, so values that
+    aren't text are no longer backslash-escaped: `PHOTO:data:image/png;
+    base64,...`, `URL`, `MEMBER`, `GEO`, `SOCIALPROFILE` (RFC 9554) and
+    other URIs, `GENDER:M;Fellow` and `CLIENTPIDMAP` are written as they
+    were read (`PHOTO`'s `data:` URI used to become `data:image/png\;
+    base64\,...`).  URI values are `vobject.values.Uri`, and `GENDER` and
+    `CLIENTPIDMAP` values `vobject.values.Gender` and `ClientPidMap`; all
+    are `str` subclasses.
+  * vCard 4.0 has no `ENCODING` parameter: a 3.0-style
+    `PHOTO;ENCODING=b;TYPE=JPEG` (also `LOGO`, `SOUND`, `KEY`) is read as
+    bytes and written as a `data:` URI, such as
+    `PHOTO:data:image/jpeg;base64,...`; `validate()` reports it.
+* `vobject.vCard(version="4.0")` creates a vCard 4.0 card.
 * `ORG` components are single text values, as in every vCard version: a
   comma in a component is part of the text, so `ORG:Acme, Inc;Sales`
   reads as `["Acme, Inc", "Sales"]` and can be serialized, instead of

@@ -114,7 +114,7 @@ def test_vcard_factory_2_1():
     assert "VERSION:2.1\r\n" in card.serialize()
 
 
-@pytest.mark.parametrize("version", ["4.0", "3", "2.0", "", None])
+@pytest.mark.parametrize("version", ["5.0", "4", "3", "2.0", "", None])
 def test_vcard_factory_unsupported_version(version):
     """
     vCard() rejects versions it can't create, rather than making a 3.0 card.

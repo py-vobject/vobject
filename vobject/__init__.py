@@ -89,15 +89,15 @@ def iCalendar():
 
 
 # vCard versions that vCard() can create.
-VCARD_VERSIONS = ("2.1", "3.0")
+VCARD_VERSIONS = ("2.1", "3.0", "4.0")
 
 
 def vCard(version="3.0"):
     """
     Return a new, empty vCard component.
 
-    version is the vCard version to create: "2.1" or "3.0".  The default,
-    "3.0", matches earlier releases.
+    version is the vCard version to create: "2.1", "3.0" or "4.0".  The
+    default, "3.0", matches earlier releases.
     """
     if version not in VCARD_VERSIONS:
         raise ValueError(f"Unsupported vCard version {version!r}; expected one of {', '.join(VCARD_VERSIONS)}")
