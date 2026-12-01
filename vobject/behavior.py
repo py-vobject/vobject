@@ -80,12 +80,12 @@ class Behavior:
         if isinstance(obj, base.ContentLine):
             return cls.lineValidate(obj, raiseException, complainUnrecognized)
         elif isinstance(obj, base.Component):
-            count = {}
+            keys = {}
             for child in obj.getChildren():
                 if not child.validate(raiseException, complainUnrecognized):
                     return False
-                name = child.name.upper()
-                count[name] = count.get(name, 0) + 1
+                keys.setdefault(child.name.upper(), set()).add(cls.cardinalityKey(child))
+            count = {name: len(found) for name, found in keys.items()}
             for key, val in cls.knownChildren.items():
                 if count.get(key, 0) < val[0]:
                     if raiseException:
@@ -98,6 +98,23 @@ class Behavior:
             return True
         else:
             raise base.VObjectError(f"{obj} is not a Component or Contentline")
+
+    @classmethod
+    def cardinalityKey(cls, child):
+        """
+        Return what makes child a separate property when counting children
+        against knownChildren's limits: by default, every instance is.
+        (vCard 4.0 counts instances sharing an ALTID as one.)
+        """
+        return id(child)
+
+    @classmethod
+    def after_read(cls, obj):
+        """
+        Adjust obj, a component readComponents() has just read and given
+        this behavior, before it's validated or transformed.  The default
+        does nothing.
+        """
 
     @classmethod
     def conform(cls, obj, transfer_encoding="8bit", output="str", charset=None):
