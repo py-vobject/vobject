@@ -2,6 +2,7 @@
 
 # pylint: disable=too-many-lines
 
+import codecs
 import copy
 import io
 import logging
@@ -271,7 +272,7 @@ def toVName(name, stripNum=0, upper=False):
     return name.replace("_", "-")
 
 
-class ContentLine(VBase):
+class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
     """
     Holds one content line for formats like vCard and vCalendar.
 
@@ -312,6 +313,9 @@ class ContentLine(VBase):
         self.singletonparams = []
         self.isNative = isNative
         self.lineNumber = lineNumber
+        # (line endings, longest physical line in octets), recorded by the
+        # reader for lexical checks; None for lines built in code.
+        self.lexical = None
         self.value = value
 
         def updateTable(x):
@@ -846,6 +850,7 @@ P_WRAPOREND = rf"({P_WRAP} | {P_LINEEND} )"
 
 wrap_re = re.compile(P_WRAPOREND, re.VERBOSE)
 line_end_re = re.compile(P_LINEEND)
+line_end_bytes_re = re.compile(rb"(\r\n|\r|\n)")
 logical_lines_re = re.compile(P_LOGICALLINES, re.VERBOSE)
 
 testLines = """
@@ -871,9 +876,26 @@ def getLogicalLines(fp, allowQP=True):  # pylint: disable=unused-argument
     parameter).  Lines may end with CRLF, CR or LF.  The line number is
     that of the logical line's first physical line.
 
+    A text stream gives ``str`` lines, a binary stream ``bytes`` lines.
     allowQP is accepted for compatibility and ignored: soft line breaks
     are always joined.  The quoted-printable values themselves are decoded
     once the whole component has been read.
+    """
+    data = fp.read()
+    if isinstance(data, str):
+        for buffer, line_number in logicalLineBuffers(data.encode("utf-8", "surrogateescape")):
+            yield buffer.getvalue().decode("utf-8", "surrogateescape"), line_number
+    else:
+        for buffer, line_number in logicalLineBuffers(bytes(data)):
+            yield buffer.getvalue(), line_number
+
+
+def logicalLineBuffers(data):
+    """
+    Iterate through bytes, yielding (LogicalLineBuffer, line number) for
+    each logical line; see getLogicalLines().  The buffer also has the
+    logical line's header end and lexical facts (line endings, longest
+    physical line).
     """
     logical_line_qp_encoded = False
     logical_line_buffer = LogicalLineBuffer()
@@ -881,7 +903,11 @@ def getLogicalLines(fp, allowQP=True):  # pylint: disable=unused-argument
     starting_line_number = 1
     after_blank_line = False
 
-    for line in line_end_re.split(fp.read()):
+    pieces = line_end_bytes_re.split(data)
+    # pieces alternates line, ending, line, ending, ..., line
+    for index in range(0, len(pieces), 2):
+        line = pieces[index]
+        ending = pieces[index + 1] if index + 1 < len(pieces) else b""
         line_number += 1
 
         if len(line) == 0:
@@ -890,7 +916,7 @@ def getLogicalLines(fp, allowQP=True):  # pylint: disable=unused-argument
             # zero-length lines count, since the sample from Radicale issue
             # #1943 has a folded line of alternating SP and NBSP characters.
             if logical_line_buffer.length > 0:
-                yield logical_line_buffer.getvalue(), starting_line_number
+                yield logical_line_buffer, starting_line_number
             starting_line_number = line_number
             logical_line_buffer = LogicalLineBuffer()
             logical_line_qp_encoded = False
@@ -903,24 +929,61 @@ def getLogicalLines(fp, allowQP=True):  # pylint: disable=unused-argument
             # space here is part of the value, not folding).
             logical_line_buffer.drop_soft_break()
             logical_line_buffer.write(line)
-        elif line[0] in SPACEORTAB and (logical_line_buffer.length > 0 or after_blank_line):
+        elif line[0] in b" \t" and (logical_line_buffer.length > 0 or after_blank_line):
             # A folded line.  (After a blank line, this continues an empty
             # line: the leading space or tab is still dropped.)
             logical_line_buffer.write(line[1:])
         else:
             # A new logical line: yield the one accumulated so far.
             if logical_line_buffer.length > 0:
-                yield logical_line_buffer.getvalue(), starting_line_number
+                yield logical_line_buffer, starting_line_number
             starting_line_number = line_number
             logical_line_buffer = LogicalLineBuffer()
             logical_line_buffer.write(line)
+        logical_line_buffer.note_physical_line(line, ending)
 
         # Still "after a blank line" until something is accumulated.
         after_blank_line = after_blank_line and logical_line_buffer.length == 0
         logical_line_qp_encoded = logical_line_buffer.qp_declared and logical_line_buffer.ends_with_soft_break()
 
     if logical_line_buffer.length > 0:
-        yield logical_line_buffer.getvalue(), starting_line_number
+        yield logical_line_buffer, starting_line_number
+
+
+def decodeHeader(data):
+    """Decode a property header (or an early value): UTF-8, else latin-1."""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("latin-1")
+
+
+# Properties whose value readComponents() needs before the component ends.
+EARLY_VALUES = ("BEGIN", "END", "VERSION", "PROFILE")
+
+
+def bufferToContentLine(buffer, n, from_str):
+    """
+    Make a ContentLine from a logical line read as bytes.
+
+    The name and parameters are decoded now; the value stays bytes (except
+    for BEGIN, END, VERSION and PROFILE) until the component's values are
+    decoded with their ENCODING and CHARSET (encodings.decodeComponent()).
+    """
+    raw = buffer.getvalue()
+    end = buffer.header_end
+    if end is None:
+        text = raw.decode("utf-8", "surrogateescape") if from_str else decodeHeader(raw)
+        raise ParseError(f"Failed to parse line: {text}", n)
+    header = raw[:end]
+    header_text = header.decode("utf-8", "surrogateescape") if from_str else decodeHeader(header)
+    name, params, _value, group = parseLine(header_text + ":", n)
+    value = raw[end + 1 :]
+    if name.upper() in EARLY_VALUES:
+        value = value.decode("utf-8", "surrogateescape") if from_str else decodeHeader(value)
+    line = ContentLine(name, params, value, group, encoded=True, lineNumber=n)
+    line.lexical = (frozenset(buffer.line_endings), buffer.longest_line)
+    return line
 
 
 def textLineToContentLine(text, n=None):
@@ -1085,30 +1148,68 @@ class Stack:
         return self.stack.pop()
 
 
+def readInput(streamOrString):
+    """
+    Return (data as bytes, whether the input was text) for readComponents().
+
+    Accepts str, bytes, bytearray, or a text or binary stream.  Text is
+    encoded as UTF-8.  For bytes, a UTF-8 byte order mark is dropped, and a
+    UTF-16 or UTF-32 one means the whole input is decoded with it first
+    (and then treated as text).
+    """
+    data = streamOrString if isinstance(streamOrString, (str, bytes, bytearray)) else streamOrString.read()
+    if isinstance(data, str):
+        return data.encode("utf-8", "surrogateescape"), True
+    data = bytes(data)
+    for bom, codec in (
+        (codecs.BOM_UTF32_LE, "utf-32"),
+        (codecs.BOM_UTF32_BE, "utf-32"),
+        (codecs.BOM_UTF16_LE, "utf-16"),
+        (codecs.BOM_UTF16_BE, "utf-16"),
+    ):
+        if data.startswith(bom):
+            return data.decode(codec).encode("utf-8", "surrogateescape"), True
+    if data.startswith(codecs.BOM_UTF8):
+        data = data[len(codecs.BOM_UTF8) :]
+    return data, False
+
+
 def readComponents(
     streamOrString,
     validate=False,
     transform=True,
     ignoreUnreadable=False,
-    allowQP=False,
+    allowQP=False,  # pylint: disable=unused-argument
     max_nesting=DEFAULT_MAX_NESTING,
+    fallback_charsets=None,
 ):
     """
     Generate one Component at a time from a stream.
+
+    streamOrString may be str, bytes, bytearray, or a text or binary
+    stream.  With bytes, each property's value is decoded with its CHARSET
+    if it has one, else as UTF-8, else with fallback_charsets: a list of
+    charset names, or a function taking the component and returning one.
+    By default the list comes from hints about the producer (Outlook:
+    cp1252; Apple: mac_roman), then cp1252; latin-1 is the last resort.  A
+    value that can't be decoded with its CHARSET falls back with a warning,
+    or raises ParseError when validate is True.  With str input, values
+    without a transfer encoding are already text, and CHARSET is ignored
+    for them.  allowQP is accepted and ignored.
     """
-    if isinstance(streamOrString, basestring):
-        stream = io.StringIO(streamOrString)
-    else:
-        stream = streamOrString
+    data, from_str = readInput(streamOrString)
+
+    def decode(component):
+        encodings.decodeComponent(component, from_str, fallback_charsets, strict=validate)
 
     try:
         stack = Stack()
         versionLine = None
         n = 0
-        for line, n in getLogicalLines(stream, allowQP):
+        for buffer, n in logicalLineBuffers(data):
             if ignoreUnreadable:
                 try:
-                    vline = textLineToContentLine(line, n)
+                    vline = bufferToContentLine(buffer, n, from_str)
                 except VObjectError as e:
                     if e.lineNumber is not None:
                         msg = "Skipped line {lineNumber}, message: {msg}"
@@ -1117,7 +1218,7 @@ def readComponents(
                     logger.error(msg.format(**{"lineNumber": e.lineNumber, "msg": str(e)}))
                     continue
             else:
-                vline = textLineToContentLine(line, n)
+                vline = bufferToContentLine(buffer, n, from_str)
             if vline.name == "VERSION":
                 versionLine = vline
                 stack.modifyTop(vline)
@@ -1136,7 +1237,7 @@ def readComponents(
                 if vline.value.upper() == stack.topName():  # START matches END
                     if len(stack) == 1:
                         component = stack.pop()
-                        encodings.decodeQuotedPrintable(component)
+                        decode(component)
                         if versionLine is not None:
                             component.setBehaviorFromVersionLine(versionLine)
                         else:
@@ -1160,7 +1261,7 @@ def readComponents(
             elif stack.top().useBegin:
                 raise ParseError(f"Component {stack.topName()} was never closed", n)
             component = stack.pop()
-            encodings.decodeQuotedPrintable(component)
+            decode(component)
             yield component
 
     except ParseError as e:
@@ -1168,12 +1269,14 @@ def readComponents(
         raise
 
 
-def readOne(stream, validate=False, transform=True, ignoreUnreadable=False, allowQP=False):
+def readOne(stream, validate=False, transform=True, ignoreUnreadable=False, allowQP=False, fallback_charsets=None):
     """
-    Return the first component from stream.
+    Return the first component from stream (see readComponents()).
     """
     try:
-        return next(readComponents(stream, validate, transform, ignoreUnreadable, allowQP))
+        return next(
+            readComponents(stream, validate, transform, ignoreUnreadable, allowQP, fallback_charsets=fallback_charsets)
+        )
     except StopIteration:
         # An empty (or whitespace-only) stream yields no components; report it
         # as a parse error instead of letting a bare StopIteration escape.

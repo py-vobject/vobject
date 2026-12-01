@@ -104,27 +104,99 @@ def transferEncoding(line):
     return found[0] if found else None
 
 
-def decodeQuotedPrintable(component):
+def producerCharsets(component):
     """
-    Decode the quoted-printable values in a component read from a stream.
+    Guess the charsets a component's producer uses for text without a
+    CHARSET, from its PRODID and telltale X- properties: Outlook writes
+    cp1252, Apple Address Book mac_roman.  Returns a list, maybe empty.
+    """
+    names = set()
+    prodid = ""
+    stack = [component]
+    while stack:
+        for child in stack.pop().getChildren():
+            if hasattr(child, "contents"):
+                stack.append(child)
+                continue
+            names.add(child.name.upper())
+            if child.name.upper() == "PRODID":
+                value = child.value
+                prodid = (value.decode("latin-1") if isinstance(value, bytes) else str(value)).lower()
+    if "microsoft" in prodid or any(name.startswith("X-MS-") for name in names):
+        return ["cp1252"]
+    if "apple" in prodid or "X-ABUID" in names:
+        return ["mac_roman"]
+    return []
 
-    This runs once the whole component has been read, for every content
-    line in it, whatever its behavior.  The value is turned into text using
-    its CHARSET parameter, or UTF-8 if it has none.  The ENCODING parameter
-    is kept on the line, and the value is encoded again when it's written.
-    A value that can't be decoded raises ParseError.
+
+def decodeText(data, charset, chain, line, strict=False):
     """
-    for child in component.getChildren():
-        if hasattr(child, "contents"):  # a Component
-            decodeQuotedPrintable(child)
-        elif child.encoded and transferEncoding(child) == QUOTED_PRINTABLE:
-            charset = child.params.get("CHARSET", ["utf-8"])[0]
-            try:
-                child.value = decodeTransfer(child.value, QUOTED_PRINTABLE).decode(charset)
-            except (LookupError, UnicodeDecodeError) as ex:
+    Decode a value's bytes to text: with its declared CHARSET, else (or if
+    that fails) strict UTF-8, then each charset in chain, then latin-1,
+    which can't fail.  A declared CHARSET that's unknown or can't decode the
+    value logs a warning, or raises ParseError if strict.
+    """
+    if charset:
+        try:
+            return data.decode(charset)
+        except (LookupError, UnicodeDecodeError) as ex:
+            if strict:
                 from .base import ParseError  # pylint: disable=import-outside-toplevel,cyclic-import
 
-                raise ParseError(f"Can't decode {child.name} as {charset}: {ex}", child.lineNumber) from ex
+                raise ParseError(f"Can't decode {line.name} as {charset}: {ex}", line.lineNumber) from ex
+            logger.warning("Can't decode %s as %s (%s); trying other charsets", line.name, charset, ex)
+    for candidate in ["utf-8", *chain]:
+        try:
+            return data.decode(candidate)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    logger.warning("Decoding %s as latin-1: no other charset fits", line.name)
+    return data.decode("latin-1")
+
+
+def decodeComponent(component, from_str=False, fallback_charsets=None, strict=False):
+    """
+    Decode the values of a component read from a stream, which are bytes.
+
+    This runs once the whole component has been read, for every content
+    line in it (and its subcomponents), whatever its behavior:
+    quoted-printable values are transfer-decoded, then turned into text
+    with their CHARSET (see decodeText()); base64 values become their
+    (ASCII) base64 text, for the behavior to decode; other values are
+    decoded as text.  If the input was text (from_str), the bytes are its
+    UTF-8 encoding, so values without a transfer encoding are decoded as
+    UTF-8 whatever their CHARSET.
+
+    fallback_charsets is a list of charsets to try after UTF-8 for a value
+    without a usable CHARSET, or a function taking the component and
+    returning one; by default, producerCharsets(component) then cp1252.
+    """
+    if callable(fallback_charsets):
+        chain = list(fallback_charsets(component))
+    elif fallback_charsets is not None:
+        chain = list(fallback_charsets)
+    else:
+        chain = producerCharsets(component) + ["cp1252"]
+    _decodeChildren(component, from_str, chain, strict)
+
+
+def _decodeChildren(component, from_str, chain, strict):
+    for child in component.getChildren():
+        if hasattr(child, "contents"):  # a Component
+            _decodeChildren(child, from_str, chain, strict)
+            continue
+        if not isinstance(child.value, bytes):
+            continue
+        encoding = transferEncoding(child)
+        charset = child.params.get("CHARSET", [None])[0]
+        if encoding == BASE64:
+            child.value = child.value.decode("latin-1")
+        elif encoding == QUOTED_PRINTABLE:
+            child.value = decodeText(decodeTransfer(child.value, QUOTED_PRINTABLE), charset, chain, child, strict)
+        elif from_str:
+            child.value = child.value.decode("utf-8", "surrogateescape")
+        else:
+            child.value = decodeText(child.value, charset, chain, child, strict)
 
 
 def encodeQuotedPrintable(line, value):
