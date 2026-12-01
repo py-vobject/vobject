@@ -39,6 +39,7 @@ from .base import (
     backslashEscape,
     foldOneLine,
     get_product_id,
+    isTextValue,
     logger,
     registerBehavior,
 )
@@ -733,7 +734,7 @@ class TextBehavior(behavior.Behavior):
         if line.encoded:
             if encodings.transferEncoding(line) == encodings.BASE64:
                 line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
-            else:
+            elif isTextValue(line):
                 line.value = stringToTextValues(line.value, listSeparator=None)[0]
             line.encoded = False
 
@@ -746,7 +747,7 @@ class TextBehavior(behavior.Behavior):
             if encodings.transferEncoding(line) == encodings.BASE64:
                 value = line.value if isinstance(line.value, bytes) else line.value.encode("utf-8")
                 line.value = encodings.encodeTransfer(value, encodings.BASE64)
-            else:
+            elif isTextValue(line):
                 line.value = backslashEscape(line.value)
             line.encoded = True
 

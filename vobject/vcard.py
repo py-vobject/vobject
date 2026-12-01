@@ -11,6 +11,7 @@ from .base import (
     VObjectError,
     backslashEscape,
     basestring,
+    isTextValue,
     registerBehavior,
     str_,
 )
@@ -200,7 +201,7 @@ class VCardTextBehavior(behavior.Behavior):
                         line.value = line.value.decode(charset)
                     except (LookupError, UnicodeDecodeError) as ex:
                         logger.warning("Keeping %s as bytes: can't decode it as %s: %s", line.name, charset, ex)
-            else:
+            elif isTextValue(line):
                 line.value = stringToTextValues(line.value, listSeparator=None)[0]
             line.encoded = False
 
@@ -215,7 +216,7 @@ class VCardTextBehavior(behavior.Behavior):
                 if not isinstance(value, bytes):
                     value = value.encode(getattr(line, "charset_param", None) or "utf-8")
                 line.value = encodings.encodeTransfer(value, encodings.BASE64)
-            else:
+            elif isTextValue(line):
                 line.value = escapeText(line, line.value)
             line.encoded = True
 
