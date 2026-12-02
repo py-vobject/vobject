@@ -190,8 +190,8 @@ def test_types_and_preference(behavior, line, types, preference):
 )
 def test_uri_values_unescaped(line):
     """URI values are written as they are (they used to get backslash escapes added)."""
-    card = _card(line)
     name = line.split(":")[0].split(";")[0]
+    card = _card(line, "KIND:group") if name == "MEMBER" else _card(line)  # MEMBER needs a group
     value = card.contents[name.lower()][0].value
     assert type(value) is vobject.values.Uri
     assert value == line.split(":", 1)[1]

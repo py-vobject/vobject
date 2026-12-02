@@ -129,6 +129,21 @@ vobject 1.0.0 (unreleased)
     bytes and written as a `data:` URI, such as
     `PHOTO:data:image/jpeg;base64,...`; `validate()` reports it.
 * `vobject.vCard(version="4.0")` creates a vCard 4.0 card.
+* vCard validation follows each version's rules:
+  * vCard 3.0 requires `N` as well as `FN` (RFC 2426 section 5).  When a
+    card has no `N`, `serialize()` adds an empty `N:;;;;`, as it adds
+    `VERSION`, so cards built with only an `FN` still serialize; with
+    `add_implicit=False` it raises `ValidateError`.
+  * vCard 2.1 requires only `VERSION`: a 2.1 card without `FN` no longer
+    fails validation.
+  * vCard 4.0 cards may have at most one each of `KIND`, `N`, `BDAY`,
+    `ANNIVERSARY`, `GENDER`, `PRODID`, `REV`, `UID`, `BIRTHPLACE`,
+    `DEATHPLACE`, `DEATHDATE`, `CREATED` and `LANGUAGE` (alternatives
+    sharing an `ALTID` count as one); `PREF` must be an integer from 1 to
+    100; and `MEMBER` is only allowed with `KIND:group`.
+  * A vCard 4.0 value that doesn't match its value type, such as
+    `BDAY:circa 1800` without `VALUE=text`, is logged as a warning rather
+    than raising: the value is kept as it was written.
 * vCard 3.0 URI properties are no longer backslash-escaped: `URL` (RFC
   2426), `SOURCE`, `IMPP` (RFC 4770), `FBURL`, `CALADRURI`, `CAPURI` and
   `CALURI` (RFC 2739) are written as they were read, so
