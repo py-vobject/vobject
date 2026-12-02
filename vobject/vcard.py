@@ -349,6 +349,19 @@ VCARD_3_0_VALUE_TYPES = {
 # VALUE=URL (see valueType()).
 VCARD_2_1_VALUE_TYPES = {"URL": "uri", "BDAY": "date", "REV": "date-time", "TZ": "utc-offset", "GEO": "geo"}  # lat,lon
 
+# Value types whose values are checked against their type (4.0 warnings).
+_TYPED_VALUE_TYPES = (
+    "date-and-or-time",
+    "date",
+    "time",
+    "date-time",
+    "timestamp",
+    "language-tag",
+    "utc-offset",
+    "gender",
+    "clientpidmap",
+)
+
 # Value types read as DateAndOrTime: in 3.0, BDAY and REV may be either a
 # date or a date-time whatever the VALUE says.
 _DATE_TIME_TYPES = ("date-and-or-time", "date", "time", "date-time")
@@ -382,7 +395,7 @@ class VCard3_0(VCardBehavior):
     # has one charset, set outside it (the MIME Content-Type).
     charsetParameterAllowed = False
     knownChildren = {
-        "N": (0, 1, None),  # min, max, behaviorRegistry id
+        "N": (1, 1, None),  # min, max, behaviorRegistry id; RFC 2426 requires N
         "FN": (1, None, None),
         "VERSION": (1, 1, None),  # required, auto-generated
         "PRODID": (0, 1, None),
@@ -408,6 +421,12 @@ class VCard3_0(VCardBehavior):
         """
         if not hasattr(obj, "version"):
             obj.add(ContentLine("VERSION", [], cls.versionString))
+        if cls.implicitName and not hasattr(obj, "n"):
+            obj.add("n").value = Name()
+
+    # Add an empty N if there isn't one: vCard 3.0 requires N (RFC 2426
+    # sec. 5) and an empty one guesses nothing.
+    implicitName = True
 
     # The most components N and ADR may have (RFC 2426; RFC 9554 for 4.0).
     structuredComponents = {"N": 5, "ADR": 7}
@@ -586,21 +605,42 @@ class VCard3_0(VCardBehavior):
         have no more components than the version allows.
         """
         if isinstance(obj, Component):
-            for line in obj.lines():
-                messages = [message for _code, message, _fixable in cls.encodingRules.problems(line)]
-                structured = cls.structuredProblem(line)
-                if structured:
-                    messages.append(structured)
-                if not cls.charsetParameterAllowed and "CHARSET" in line.params:
-                    messages.append(
-                        f"CHARSET isn't allowed on {line.name} in vCard {cls.versionString}: the charset is "
-                        "the whole object's (RFC 2426, which eliminated vCard 2.1's CHARSET parameter)"
-                    )
-                if messages:
-                    if raiseException:
-                        raise ValidateError(messages[0], line.lineNumber)
-                    return False
+            for severity, _code, message, line in cls.cardProblems(obj):
+                if severity == "warning":
+                    logger.warning("%s", message)
+                    continue
+                if raiseException:
+                    raise ValidateError(message, getattr(line, "lineNumber", None))
+                return False
         return super().validate(obj, raiseException, complainUnrecognized)
+
+    @classmethod
+    def cardProblems(cls, obj):
+        """
+        Yield ``(severity, code, message, line)`` for each problem found in
+        card obj, beyond knownChildren's cardinality: severity is "error"
+        (validate() raises) or "warning" (logged).  line is the content line
+        concerned, or None.
+        """
+        for line in obj.lines():
+            yield from cls.lineProblems(line)
+
+    @classmethod
+    def lineProblems(cls, line):
+        """Yield ``(severity, code, message, line)`` for one content line."""
+        for code, message, _fixable in cls.encodingRules.problems(line):
+            yield "error", code, message, line
+        structured = cls.structuredProblem(line)
+        if structured:
+            yield "error", "too-many-components", structured, line
+        if not cls.charsetParameterAllowed and "CHARSET" in line.params:
+            yield (
+                "error",
+                "charset-not-allowed",
+                f"CHARSET isn't allowed on {line.name} in vCard {cls.versionString}: the charset is "
+                "the whole object's (RFC 2426, which eliminated vCard 2.1's CHARSET parameter)",
+                line,
+            )
 
     @staticmethod
     def typesOf(line):
@@ -675,6 +715,9 @@ class VCard2_1(VCard3_0):
         return _preferenceOf(_typesOf21(line))
 
     valueTypes = VCARD_2_1_VALUE_TYPES
+    # vCard 2.1 requires only VERSION: N "should" be there, FN is optional.
+    knownChildren = {**VCard3_0.knownChildren, "N": (0, 1, None), "FN": (0, None, None)}
+    implicitName = False
     tzNameValue = False  # 2.1's TZ is a UTC offset only (section 2.4.5)
 
     encodingRules = encodings.VCARD_2_1
@@ -707,19 +750,15 @@ class VCard2_1(VCard3_0):
         return None
 
     @classmethod
-    def validate(cls, obj, raiseException=False, complainUnrecognized=False):
+    def lineProblems(cls, line):
         """
         Also check that each text value can be carried by its ENCODING, and
         that parameter values are ASCII (2.1 has no way to encode others).
         """
-        if isinstance(obj, Component):
-            for line in obj.lines():
-                problem = cls.textProblems(line) or cls.parameterProblems(line)
-                if problem is not None:
-                    if raiseException:
-                        raise ValidateError(problem[1], line.lineNumber)
-                    return False
-        return super().validate(obj, raiseException, complainUnrecognized)
+        for problem in (cls.textProblems(line), cls.parameterProblems(line)):
+            if problem is not None:
+                yield "error", problem[0], problem[1], line
+        yield from super().lineProblems(line)
 
     @staticmethod
     def parameterProblems(line):
@@ -919,6 +958,12 @@ class VCard4_0(VCard3_0):
     tzOffsetValue = "utc-offset"  # RFC 6350 6.5.1: "Value and parameter MUST match"
     tzNameValue = None  # text is the default
     structuredComponents = {"N": 7, "ADR": 18}  # RFC 9554
+    # N is optional in 4.0; FN is required (RFC 6350 sec. 6).
+    knownChildren = {**VCard3_0.knownChildren, "N": (0, 1, None)}
+    implicitName = False
+    # Properties with cardinality *1 (RFC 6350 sec. 6, RFC 6474, RFC 9554)
+    # not covered by knownChildren; ALTID-aware (see cardinalityKey()).
+    singleProperties = "KIND BDAY ANNIVERSARY GENDER REV UID BIRTHPLACE DEATHPLACE DEATHDATE CREATED LANGUAGE".split()
     paramCaretEscaping = True  # RFC 6868 updates RFC 6350
 
     @staticmethod
@@ -1025,6 +1070,57 @@ class VCard4_0(VCard3_0):
                 return id(child)
             altid = [""]  # "ALTID=" with no value is read as a bare parameter
         return (child.name.upper(), ",".join(str(v) for v in altid))
+
+    @classmethod
+    def cardProblems(cls, obj):
+        """
+        Also check: at most one of each *1 property; MEMBER only in a group
+        (RFC 6350 6.6.5).
+        """
+        yield from super().cardProblems(obj)
+        seen = {}
+        for line in obj.lines():
+            name = line.name.upper()
+            if name in cls.singleProperties:
+                seen.setdefault(name, set()).add(cls.cardinalityKey(line))
+        for name, keys in seen.items():
+            if len(keys) > 1:
+                yield "error", "too-many", f"A vCard 4.0 card can have at most one {name}", None
+        kinds = [str(line.value).lower() for line in obj.contents.get("kind", [])]
+        if "member" in obj.contents and "group" not in kinds:
+            yield (
+                "error",
+                "member-not-group",
+                "MEMBER is only allowed in a card with KIND:group (RFC 6350 6.6.5)",
+                obj.contents["member"][0],
+            )
+
+    @classmethod
+    def lineProblems(cls, line):
+        """
+        Also check that PREF is an integer from 1 to 100 (an error), and
+        that a value matches its value type (a warning: RFC 6350 says they
+        MUST match, but such a value is kept as it was written).
+        """
+        yield from super().lineProblems(line)
+        for pref in line.params.get("PREF", []):
+            if not (str(pref).isdigit() and 1 <= int(pref) <= 100):
+                yield "error", "bad-pref", f"{line.name}'s PREF must be an integer from 1 to 100, not {pref!r}", line
+        value = line.value
+        kind = cls.valueType(line)
+        if type(value) is str and value and kind in _TYPED_VALUE_TYPES:  # pylint: disable=unidiomatic-typecheck
+            if cls._typedValue(line, kind, value) is None:
+                yield (
+                    "warning",
+                    "value-type-mismatch",
+                    f"{line.name}'s value {value!r} isn't a {kind} value"
+                    + (
+                        " (use VALUE=text for text)"
+                        if line.name.upper() in ("BDAY", "ANNIVERSARY", "DEATHDATE")
+                        else ""
+                    ),
+                    line,
+                )
 
     @staticmethod
     def typesOf(line):
