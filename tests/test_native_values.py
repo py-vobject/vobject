@@ -1,6 +1,8 @@
 """Dates, times and offsets set from code as Python values (step 4d)."""
 
 import datetime
+import os
+import zoneinfo
 
 import pytest
 
@@ -47,9 +49,12 @@ CASES = [
 def test_written(version, name, value, extended, basic):
     card = _card(version, name, value)
     text = basic if version == "4.0" else extended
-    assert _lines(card, name.upper()) == [f"{name.upper()}:{text}"]
+    # RFC 6350 6.5.1: a 4.0 TZ offset needs VALUE=utc-offset (TZ is text by default).
+    header = "TZ;VALUE=utc-offset" if (name, version) == ("tz", "4.0") else name.upper()
+    assert _lines(card, name.upper()) == [f"{header}:{text}"]
     assert card.contents[name][0].value == value  # put back afterwards
-    assert _lines(card, name.upper(), conform=False) == [f"{name.upper()}:{text}"]  # not part of conform
+    assert "VALUE" not in card.contents[name][0].params
+    assert _lines(card, name.upper(), conform=False) == [f"{header}:{text}"]  # not part of conform
 
 
 @pytest.mark.parametrize("version", ["2.1", "3.0", "4.0"])
@@ -109,7 +114,7 @@ def test_not_representable(version, name, value):
 
 def test_4_0_tz_no_longer_crashes():
     """A timedelta in a 4.0 TZ used to raise AttributeError (text escaping)."""
-    assert _lines(_card("4.0", "tz", datetime.timedelta(hours=-5)), "TZ") == ["TZ:-0500"]
+    assert _lines(_card("4.0", "tz", datetime.timedelta(hours=-5)), "TZ") == ["TZ;VALUE=utc-offset:-0500"]
 
 
 def test_text_and_other_values_unchanged():
@@ -125,3 +130,47 @@ def test_text_and_other_values_unchanged():
 def test_whole_minute_offsets_only():
     with pytest.raises(ValueError, match="whole minutes"):
         _card("4.0", "tz", datetime.timedelta(hours=-5, seconds=30)).serialize()
+
+
+# ------------------------------------------------------- TZ as a zone name
+
+NEW_YORK = zoneinfo.ZoneInfo("America/New_York")
+
+
+@pytest.mark.parametrize("version,line", [("4.0", "TZ:America/New_York"), ("3.0", "TZ;VALUE=text:America/New_York")])
+def test_zone_name(version, line):
+    """RFC 6350 prefers a time zone name to an offset; 3.0's TZ is an offset unless VALUE=text."""
+    card = _card(version, "tz", NEW_YORK)
+    assert _lines(card, "TZ") == [line]
+    assert card.tz.value is NEW_YORK and "VALUE" not in card.tz.params
+    assert vobject.readOne(card.serialize()).tz.value == "America/New_York"
+
+
+def test_zone_name_with_value_text():
+    card = _card("4.0", "tz", NEW_YORK)
+    card.tz.params["VALUE"] = ["text"]
+    assert _lines(card, "TZ") == ["TZ;VALUE=text:America/New_York"]
+
+
+def test_zone_name_not_in_2_1():
+    with pytest.raises(VObjectError, match="TZ in vCard 2.1 is a UTC offset"):
+        _card("2.1", "tz", NEW_YORK).serialize()
+
+
+def test_zone_name_with_wrong_value_type():
+    card = _card("4.0", "tz", NEW_YORK)
+    card.tz.params["VALUE"] = ["utc-offset"]
+    with pytest.raises(VObjectError, match="can't be a time zone name"):
+        card.serialize()
+
+
+def test_zone_without_key():
+    paths = [os.path.join(directory, "UTC") for directory in zoneinfo.TZPATH]
+    path = next((p for p in paths if os.path.exists(p)), None)
+    if path is None:
+        pytest.skip("no system time zone database")
+    with open(path, "rb") as f:
+        zone = zoneinfo.ZoneInfo.from_file(f)
+    assert zone.key is None
+    with pytest.raises(VObjectError, match="without a key"):
+        _card("4.0", "tz", zone).serialize()

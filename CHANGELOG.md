@@ -153,8 +153,11 @@ vobject 1.0.0 (unreleased)
   for `REV` and `CREATED`, and a `timedelta` or fixed-offset
   `datetime.timezone` for `TZ`.  They're written as `1996-04-15`,
   `2026-12-02T03:04:05Z` and `-05:00` in vCard 2.1 and 3.0, and as
-  `19960415`, `20261202T030405Z` and `-0500` in 4.0; the value set stays
-  as it was.  A `datetime` used to be written as
+  `19960415`, `20261202T030405Z` and `TZ;VALUE=utc-offset:-0500` in 4.0;
+  the value set stays as it was.  A `zoneinfo.ZoneInfo` for `TZ` is
+  written as its name, as RFC 6350 recommends: `TZ:America/New_York` in
+  4.0, `TZ;VALUE=text:America/New_York` in 3.0 (2.1's `TZ` is an offset
+  only).  A `datetime` used to be written as
   `2026-12-02 03:04:05+00:00`, and a `timedelta` as `-1 day, 19:00:00`
   (or, in 4.0, raised `AttributeError`).  A value the property can't
   hold, such as a 4.0 `REV` given a `date`, raises `VObjectError`.
