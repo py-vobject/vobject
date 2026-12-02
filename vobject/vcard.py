@@ -193,7 +193,8 @@ class VCard3_0(VCardBehavior):
         'ORG':        (0, None, None),
         'PHOTO':      (0, None, None),
         'CATEGORIES': (0, None, None),
-        'GEO':        (0, None, None)
+        'GEO':        (0, None, None),
+        'NICKNAME':   (0, None, None)
     }
 
     @classmethod
@@ -213,6 +214,30 @@ class FN(VCardTextBehavior):
     name = "FN"
     description = 'Formatted name'
 registerBehavior(FN)
+
+
+class Nickname(VCardTextBehavior):
+    """
+    NICKNAME is a comma-separated list of nicknames (RFC 2426 3.1.3), so
+    the commas between them aren't escaped when it's written.  The value
+    stays a single string (as read, with the commas): a comma inside one
+    nickname can't be told apart from one between nicknames.
+    """
+    name = "NICKNAME"
+    description = 'Nicknames'
+
+    @classmethod
+    def encode(cls, line):
+        """
+        Backslash escape line.value, except for the commas between nicknames.
+        """
+        if not line.encoded and isTextValue(line) and isinstance(line.value, basestring) and \
+                not isBase64Encoding(getattr(line, 'encoding_param', None)):
+            line.value = ",".join(backslashEscape(part) for part in line.value.split(","))
+            line.encoded = True
+        else:
+            super(Nickname, cls).encode(line)
+registerBehavior(Nickname)
 
 
 class Label(VCardTextBehavior):
