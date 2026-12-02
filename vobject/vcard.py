@@ -21,7 +21,7 @@ from .base import (
     registerBehavior,
     str_,
 )
-from .icalendar import stringToTextValues
+from .icalendar import MultiTextBehavior, stringToTextValues
 from .values import ClientPidMap, DateAndOrTime, Gender, Geo, LanguageTag, Timestamp, Uri, UtcOffset
 
 logger = logging.getLogger(__name__)
@@ -409,6 +409,7 @@ class VCard3_0(VCardBehavior):
         "KEY": (0, None, None),
         "CATEGORIES": (0, None, None),
         "GEO": (0, None, None),
+        "NICKNAME": (0, None, None),  # a list, like CATEGORIES (RFC 2426, RFC 6350)
     }
 
     @classmethod
@@ -716,7 +717,12 @@ class VCard2_1(VCard3_0):
 
     valueTypes = VCARD_2_1_VALUE_TYPES
     # vCard 2.1 requires only VERSION: N "should" be there, FN is optional.
-    knownChildren = {**VCard3_0.knownChildren, "N": (0, 1, None), "FN": (0, None, None)}
+    # NICKNAME isn't a 2.1 property: left as text.
+    knownChildren = {
+        **{name: limits for name, limits in VCard3_0.knownChildren.items() if name != "NICKNAME"},
+        "N": (0, 1, None),
+        "FN": (0, None, None),
+    }
     implicitName = False
     tzNameValue = False  # 2.1's TZ is a UTC offset only (section 2.4.5)
 
@@ -1153,6 +1159,25 @@ class FN(VCardTextBehavior):
 
 
 registerBehavior(FN)
+
+
+class Nickname(MultiTextBehavior):
+    """
+    NICKNAME: one or more nicknames, separated by commas (RFC 2426 3.1.3,
+    RFC 6350 6.2.3).  Read as a list of str; written from a list, or from a
+    str as a single nickname.
+    """
+
+    name = "NICKNAME"
+
+    @classmethod
+    def encode(cls, line):
+        if not line.encoded and isinstance(line.value, str):
+            line.value = [line.value]
+        super().encode(line)
+
+
+registerBehavior(Nickname)
 
 
 class Label(VCardTextBehavior):
