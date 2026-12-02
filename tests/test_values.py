@@ -3,7 +3,7 @@ import pickle
 
 import pytest
 
-from vobject.values import ClientPidMap, DateAndOrTime, Gender, Geo, LanguageTag, Uri, UtcOffset
+from vobject.values import ClientPidMap, DateAndOrTime, Gender, Geo, LanguageTag, Timestamp, Uri, UtcOffset
 
 UTC = datetime.timezone.utc
 
@@ -379,7 +379,7 @@ def test_geo_invalid(text):
 
 @pytest.mark.parametrize(
     "version,text",
-    [("4.0", "geo:46.772673,-71.282945"), ("3.0", "46.772673;-71.282945"), ("2.1", "46.772673;-71.282945")],
+    [("4.0", "geo:46.772673,-71.282945"), ("3.0", "46.772673;-71.282945"), ("2.1", "46.772673,-71.282945")],
 )
 def test_geo_from_coordinates(version, text):
     geo = Geo.from_coordinates(46.772673, -71.282945, version)
@@ -389,3 +389,20 @@ def test_geo_from_coordinates(version, text):
 def test_geo_from_coordinates_invalid():
     with pytest.raises(ValueError):
         Geo.from_coordinates(1, 2, "5.0")
+
+
+# ----------------------------------------------------------------- Timestamp
+
+
+@pytest.mark.parametrize("text", ["19961022T140000", "19961022T140000Z", "19961022T140000-05", "1995-10-31T22:27:10Z"])
+def test_timestamp(text):
+    value = Timestamp(text)
+    assert str(value) == text
+    assert isinstance(value.to_python(), datetime.datetime)
+    assert isinstance(value, DateAndOrTime)
+
+
+@pytest.mark.parametrize("text", ["19961022", "T140000", "--1022T1400", "19961022T14", "circa 1800"])
+def test_not_timestamp(text):
+    with pytest.raises(ValueError):
+        Timestamp(text)

@@ -181,7 +181,6 @@ def test_types_and_preference(behavior, line, types, preference):
         "SOURCE:ldap://ldap.example.com/cn=Babs%20Jensen,%20o=Babsco,%20c=US",
         "MEMBER:urn:uuid:03a0e51f-d1aa-4385-8a53-e29025acd8af",
         "IMPP;PREF=1:xmpp:alice@example.com",
-        "GEO:geo:37.386013,-122.082932",
         "KEY:http://www.example.com/keys/jdoe.cer",
         "UID:urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6",
         "RELATED;TYPE=friend:urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6",

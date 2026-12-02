@@ -16,7 +16,9 @@ bytes of a ``data:`` URI, leaving any ``charset=`` in it to the caller.
 Classes that can be built from parts have a constructor classmethod
 (``Uri.from_data``, ``DateAndOrTime.from_python``, ``Gender.make``, ...).
 
-These are not yet used by any behavior.
+The vCard 3.0 and 4.0 behaviors give read values these classes according
+to each property's value type (its VALUE parameter, else the property's
+default); a value that doesn't parse is left as a plain ``str``.
 """
 
 import base64
@@ -25,7 +27,7 @@ import datetime
 import re
 from urllib.parse import quote_from_bytes, unquote_to_bytes
 
-__all__ = ["Uri", "LanguageTag", "UtcOffset", "DateAndOrTime", "Gender", "ClientPidMap", "Geo"]
+__all__ = ["Uri", "LanguageTag", "UtcOffset", "DateAndOrTime", "Timestamp", "Gender", "ClientPidMap", "Geo"]
 
 
 class _Value(str):
@@ -338,6 +340,21 @@ class DateAndOrTime(_Value):
 _SEXES = ("", "M", "F", "O", "N", "U")
 
 
+class Timestamp(DateAndOrTime):
+    """A vCard 4.0 ``timestamp`` (RFC 6350 section 4.3.5), as in REV.
+
+    A date-and-or-time with a complete date and at least hours and
+    minutes, e.g. ``19961022T140000Z``; ``to_python()`` always gives a
+    ``datetime``.  The extended form (``1995-10-31T22:27:10Z``) is accepted
+    too.
+    """
+
+    def _parse(self):
+        super()._parse()
+        if None in (self.year, self.month, self.day, self.hour, self.minute):
+            raise ValueError(f"not a timestamp: {str(self)!r}")
+
+
 class Gender(_Value):
     """A GENDER value (RFC 6350 section 6.2.7): ``sex[;identity]``.
 
@@ -390,7 +407,7 @@ _GEO_30_RE = re.compile(rf"\s*({_NUMBER})\s*[;,]\s*({_NUMBER})\s*\Z")
 
 
 class Geo(_Value):
-    """A GEO value: a ``geo:`` URI (RFC 5870, vCard 4.0) or ``lat;lon`` (vCard 3.0).
+    """A GEO value: a ``geo:`` URI (RFC 5870, vCard 4.0), ``lat;lon`` (vCard 3.0) or ``lat,lon`` (2.1).
 
     ``latitude``, ``longitude`` and ``altitude`` (None if absent) are
     floats; ``is_uri`` says which form was written.  ``uri`` is the value as
@@ -413,9 +430,11 @@ class Geo(_Value):
 
     @classmethod
     def from_coordinates(cls, latitude, longitude, version="4.0"):
-        """Build the ``geo:lat,lon`` form, or ``lat;lon`` for version "3.0" or "2.1"."""
+        """Build the ``geo:lat,lon`` form, ``lat;lon`` for version "3.0" or ``lat,lon`` for "2.1"."""
         if version == "4.0":
             return cls(f"geo:{latitude},{longitude}")
-        if version in ("2.1", "3.0"):
+        if version == "3.0":
             return cls(f"{latitude};{longitude}")
+        if version == "2.1":
+            return cls(f"{latitude},{longitude}")
         raise ValueError(f"unknown vCard version {version!r}")

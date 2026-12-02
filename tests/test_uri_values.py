@@ -109,12 +109,13 @@ def test_3_0_text_still_escaped():
     assert _lines(card, "X-FOO") == ["X-FOO:http://x/a\\,b"]
 
 
-def test_2_1_unchanged():
-    """vCard 2.1 has no URI defaults (and doesn't escape commas anyway)."""
+def test_2_1_uris():
+    """vCard 2.1 URLs are URIs too: written as they are, over-escaping repaired."""
     card = _card("URL:http://x/a,b", "URL:http\\://x/c", version="2.1")
     values = [line.value for line in card.contents["url"]]
-    assert [type(v) for v in values] == [str, str]
-    assert values == ["http://x/a,b", "http\\://x/c"]
+    assert [type(v) for v in values] == [Uri, Uri]
+    assert values == ["http://x/a,b", "http://x/c"]
+    assert _lines(card, "URL") == ["URL:http://x/a,b", "URL:http://x/c"]
 
 
 def test_built_in_code():
