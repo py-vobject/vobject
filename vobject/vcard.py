@@ -2,6 +2,7 @@
 
 import codecs
 import logging
+import re
 
 from . import behavior, encodings
 from .base import (
@@ -327,6 +328,26 @@ class VCardBehavior(behavior.Behavior):
     defaultBehavior = VCardTextBehavior
 
 
+# vCard 3.0 properties whose value type is a URI: URL (RFC 2426), SOURCE
+# (RFC 2425), IMPP (RFC 4770), FBURL, CALADRURI, CAPURI and CALURI (RFC
+# 2739).  The others are text, or binary with ENCODING=b; a VALUE parameter
+# overrides the default.
+VCARD_3_0_VALUE_TYPES = dict.fromkeys("URL SOURCE IMPP FBURL CALADRURI CAPURI CALURI".split(), "uri")
+
+_URI_ESCAPE_RE = re.compile(r"\\([,;:\\])")
+
+
+def unescapeUri(value):
+    r"""
+    Remove text escapes from a URI written as if it were text, such as
+    ``http\://x/a\,b``: a backslash can't appear in a URI (RFC 3986), so
+    ``\,``, ``\;``, ``\:`` and ``\\`` can only be over-escaping.
+    """
+    if "\\" not in value:
+        return value
+    return _URI_ESCAPE_RE.sub(r"\1", value)
+
+
 class VCard3_0(VCardBehavior):
     """
     vCard 3.0 behavior.
@@ -371,6 +392,50 @@ class VCard3_0(VCardBehavior):
 
     # The most components N and ADR may have (RFC 2426; RFC 9554 for 4.0).
     structuredComponents = {"N": 5, "ADR": 7}
+
+    # Properties whose default value type isn't text.
+    valueTypes = VCARD_3_0_VALUE_TYPES
+
+    @classmethod
+    def defaultValueType(cls, line):
+        """The default value type of line's property: "text" unless listed."""
+        return cls.valueTypes.get(line.name.upper(), "text")
+
+    @classmethod
+    def valueType(cls, line):
+        """line's value type: its VALUE parameter, else the default."""
+        values = line.params.get("VALUE")
+        return str(values[0]).lower() if values else cls.defaultValueType(line)
+
+    @classmethod
+    def typedValue(cls, line):
+        """
+        Return line's (decoded, str) value as its value type's class, or the
+        value unchanged if it has no class here or doesn't parse.  A URI
+        loses any text escapes (see unescapeUri()).
+        """
+        value = line.value
+        if not isinstance(value, str) or type(value) is not str:  # pylint: disable=unidiomatic-typecheck
+            return value
+        kind = cls.valueType(line)
+        if kind == "uri":
+            value = unescapeUri(value)
+        try:
+            if kind == "uri":
+                return Uri(value)
+            if kind == "gender":
+                return Gender(value)
+            if kind == "clientpidmap":
+                return ClientPidMap(value)
+        except ValueError:
+            pass
+        return value
+
+    @classmethod
+    def after_read(cls, obj):
+        """Give values their value type's class (see typedValue())."""
+        for line in obj.lines():
+            line.value = cls.typedValue(line)
 
     @classmethod
     def structuredProblem(cls, line):
@@ -478,6 +543,12 @@ class VCard2_1(VCard3_0):
     def preferenceOf(line):
         """1 if the line has PREF (bare or as a TYPE), else None (internal)."""
         return _preferenceOf(_typesOf21(line))
+
+    valueTypes = {}  # no URI defaults: 2.1 doesn't escape commas anyway
+
+    @classmethod
+    def after_read(cls, obj):
+        """vCard 2.1 values keep their plain str type."""
 
     encodingRules = encodings.VCARD_2_1
     charsetParameterAllowed = True
@@ -626,16 +697,18 @@ VCARD_2_1_TYPES = frozenset(
 VCARD_4_0_LIST_PARAMETERS = ("TYPE", "PID", "SORT-AS")
 
 # vCard 4.0 properties whose default value type isn't text (RFC 6350 sec. 6,
-# RFC 9554).  The others (FN, NOTE, TEL, TZ, ...) default to text; a VALUE
+# RFC 9554, RFC 6474 DEATHDATE, RFC 6715 ORG-DIRECTORY, RFC 8605
+# CONTACT-URI).  The others (FN, NOTE, TEL, TZ, ...) default to text; a VALUE
 # parameter overrides the default.
 VCARD_4_0_VALUE_TYPES = {
     **dict.fromkeys(
         """SOURCE PHOTO IMPP GEO LOGO MEMBER SOUND URL FBURL CALADRURI CALURI KEY UID RELATED
-        SOCIALPROFILE""".split(),
+        SOCIALPROFILE ORG-DIRECTORY CONTACT-URI""".split(),
         "uri",
     ),
     "BDAY": "date-and-or-time",
     "ANNIVERSARY": "date-and-or-time",
+    "DEATHDATE": "date-and-or-time",  # RFC 6474
     "REV": "timestamp",
     "CREATED": "timestamp",
     "LANG": "language-tag",
@@ -712,40 +785,9 @@ class VCard4_0(VCard3_0):
     description = "vCard 4.0, defined in RFC 6350"
     versionString = "4.0"
     encodingRules = encodings.VCARD_4_0
+    valueTypes = VCARD_4_0_VALUE_TYPES
     structuredComponents = {"N": 7, "ADR": 18}  # RFC 9554
     paramCaretEscaping = True  # RFC 6868 updates RFC 6350
-
-    @classmethod
-    def defaultValueType(cls, line):
-        """The default value type of line's property: "text" unless listed."""
-        return VCARD_4_0_VALUE_TYPES.get(line.name.upper(), "text")
-
-    @classmethod
-    def valueType(cls, line):
-        """line's value type: its VALUE parameter, else the default."""
-        values = line.params.get("VALUE")
-        return str(values[0]).lower() if values else cls.defaultValueType(line)
-
-    @classmethod
-    def typedValue(cls, line):
-        """
-        Return line's (decoded, str) value as its value type's class, or the
-        value unchanged if it has no class here or doesn't parse.
-        """
-        value = line.value
-        if not isinstance(value, str) or type(value) is not str:  # pylint: disable=unidiomatic-typecheck
-            return value
-        kind = cls.valueType(line)
-        try:
-            if kind == "uri":
-                return Uri(value)
-            if kind == "gender":
-                return Gender(value)
-            if kind == "clientpidmap":
-                return ClientPidMap(value)
-        except ValueError:
-            pass
-        return value
 
     @staticmethod
     def _splitListParameters(line):
@@ -773,7 +815,7 @@ class VCard4_0(VCard3_0):
             params = cls._splitListParameters(line)
             if params is not None:
                 line.params = params
-            line.value = cls.typedValue(line)
+        super().after_read(obj)
 
     @classmethod
     def dataUri(cls, line):

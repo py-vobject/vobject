@@ -129,6 +129,18 @@ vobject 1.0.0 (unreleased)
     bytes and written as a `data:` URI, such as
     `PHOTO:data:image/jpeg;base64,...`; `validate()` reports it.
 * `vobject.vCard(version="4.0")` creates a vCard 4.0 card.
+* vCard 3.0 URI properties are no longer backslash-escaped: `URL` (RFC
+  2426), `SOURCE`, `IMPP` (RFC 4770), `FBURL`, `CALADRURI`, `CAPURI` and
+  `CALURI` (RFC 2739) are written as they were read, so
+  `URL:http://x/a,b` no longer becomes `URL:http://x/a\,b`.  Their values
+  are `vobject.values.Uri` (a `str` subclass), as in vCard 4.0.
+* vCard 4.0's `ORG-DIRECTORY` (RFC 6715) and `CONTACT-URI` (RFC 8605) are
+  URIs too, and `DEATHDATE` (RFC 6474) a date-and-or-time, so they aren't
+  escaped either.
+* A URI written with text escapes, such as `URL:http\://x/a\,b` or the
+  `PHOTO:data:image/png\;base64\,...` that earlier vobject releases wrote
+  in vCard 4.0 cards, is read without them (a backslash can't be part of
+  a URI) and written correctly, in vCard 3.0 and 4.0.
 * `N` and `ADR` keep all their components, in every vCard version,
   instead of silently dropping any past the 5th and 7th.
   * `Name` has RFC 9554's `secondary_surname` and `generation`, and

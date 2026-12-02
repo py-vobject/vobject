@@ -245,13 +245,6 @@ def test_text_still_escaped():
     assert _lines(card, "NOTE") == [r"NOTE:a\, b\; c\nd"]
 
 
-def test_3_0_unchanged():
-    """3.0 has no default URI types: a URL is still text there."""
-    card = _card("URL:http://x/a,b", version="3.0")
-    assert type(card.url.value) is str
-    assert _lines(card, "URL") == ["URL:http://x/a\\,b"]
-
-
 # ------------------------------------------------- ENCODING in a 4.0 card
 
 
