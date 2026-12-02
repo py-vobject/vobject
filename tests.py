@@ -437,8 +437,8 @@ class TestBehaviors(unittest.TestCase):
              'CATEGORIES', 'CLASS', 'COMMENT', 'COMPLETED', 'CONTACT',
              'CREATED', 'DAYLIGHT', 'DESCRIPTION', 'DTEND', 'DTSTAMP',
              'DTSTART', 'DUE', 'DURATION', 'EXDATE', 'EXRULE', 'FN', 'FREEBUSY',
-             'GEO', 'LABEL', 'LAST-MODIFIED', 'LOCATION', 'METHOD', 'N', 'ORG',
-             'PHOTO', 'PRODID', 'RDATE', 'RECURRENCE-ID', 'RELATED-TO',
+             'GEO', 'LABEL', 'LAST-MODIFIED', 'LOCATION', 'METHOD', 'N',
+             'NICKNAME', 'ORG', 'PHOTO', 'PRODID', 'RDATE', 'RECURRENCE-ID', 'RELATED-TO',
              'REQUEST-STATUS', 'RESOURCES', 'RRULE', 'STANDARD', 'STATUS',
              'SUMMARY', 'TRANSP', 'TRIGGER', 'UID', 'VALARM', 'VAVAILABILITY',
              'VCALENDAR', 'VCARD', 'VEVENT', 'VFREEBUSY', 'VJOURNAL',
@@ -981,6 +981,21 @@ class TestVcards(unittest.TestCase):
                 )
                 name = line.split(u":")[0].lower()
                 self.assertEqual(card.contents[name][0].value, value)
+
+    def test_nickname_commas_not_escaped(self):
+        """
+        NICKNAME is a comma-separated list (RFC 2426 3.1.3): the commas
+        between nicknames used to be escaped, making them one nickname.
+        """
+        for version in (u"3.0", u"2.1"):
+            card = base.readOne(
+                u"BEGIN:VCARD\r\nVERSION:" + version + u"\r\nFN:x\r\nN:x;;;;\r\nNICKNAME:Johnny,JQP\r\nEND:VCARD\r\n"
+            )
+            self.assertEqual(card.nickname.value, u"Johnny,JQP")
+            self.assertIn(u"\r\nNICKNAME:Johnny,JQP\r\n", card.serialize())
+        card = base.readOne(u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\r\nN:x;;;;\r\nEND:VCARD\r\n")
+        card.add('nickname').value = u"Jo;e,Bob"
+        self.assertIn(u"\r\nNICKNAME:Jo\\;e,Bob\r\n", card.serialize())
 
     def test_org_components_are_text(self):
         """
