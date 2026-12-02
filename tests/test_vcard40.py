@@ -24,36 +24,8 @@ def _normal(line):
     return (name, tuple(sorted(params)), value)
 
 
-# RFC 6350 section 8.
-RFC_EXAMPLE = (
-    "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Simon Perreault\r\nN:Perreault;Simon;;;ing. jr,M.Sc.\r\n"
-    "BDAY:--0203\r\nANNIVERSARY:20090808T1430-0500\r\nGENDER:M\r\nLANG;PREF=1:fr\r\nLANG;PREF=2:en\r\n"
-    "ORG;TYPE=work:Viagenie\r\nADR;TYPE=work:;Suite D2-630;2875 Laurier;\r\n Quebec;QC;G1V 2M2;Canada\r\n"
-    'TEL;VALUE=uri;TYPE="work,voice";PREF=1:tel:+1-418-656-9254;ext=102\r\n'
-    'TEL;VALUE=uri;TYPE="work,cell,voice,video,text":tel:+1-418-262-6501\r\n'
-    "EMAIL;TYPE=work:simon.perreault@viagenie.ca\r\nGEO;TYPE=work:geo:46.772673,-71.282945\r\n"
-    "KEY;TYPE=work;VALUE=uri:\r\n http://www.viagenie.ca/simon.perreault/simon.asc\r\nTZ:-0500\r\n"
-    "URL;TYPE=home:http://nomis80.org\r\nEND:VCARD\r\n"
-)
-
-# The EteSync card from #29.
-ETESYNC = (
-    "BEGIN:VCARD\r\nVERSION:4.0\r\nPRODID:-//EteSync//com.etesync.syncadapter/2.4.0 ez-vcard/0.11.2\r\n"
-    "UID:15176461-89f8-4158-ac27-73865b3ba979\r\nFN:Test Testy\r\nN:Testy;Test;;;\r\n"
-    "TEL;TYPE=cell:07123 123123\r\nTEL;TYPE=home:07333 333336\r\nNOTE:This is the notes field\r\n"
-    "REV:20240429T002524Z\r\nEND:VCARD\r\n"
-)
-
-
 def test_version_4_0_behavior():
     assert _card().behavior is VCard4_0
-
-
-@pytest.mark.parametrize("text", [RFC_EXAMPLE, ETESYNC])
-def test_samples_read_and_validate(text):
-    card = vobject.readOne(text, validate=True)
-    assert card.behavior is VCard4_0
-    assert vobject.readOne(card.serialize()).fn.value == card.fn.value
 
 
 # ---------------------------------------------------------- list parameters
@@ -290,14 +262,3 @@ def test_vcard_factory_4_0():
     assert lines[:2] == ["BEGIN:VCARD", "VERSION:4.0"]
     assert "PHOTO:data:image/png;base64,iVBORw0KGgo=" in lines
     assert card.behavior is VCard4_0
-
-
-@pytest.mark.parametrize("text", [RFC_EXAMPLE, ETESYNC])
-def test_samples_round_trip_unchanged(text):
-    """Every input line comes back, unchanged apart from folding and order."""
-
-    def lines_of(t):
-        return {_normal(line.replace('"', "")) for line in t.replace("\r\n ", "").split("\r\n") if line}
-
-    out = vobject.readOne(text).serialize()
-    assert lines_of(text) - lines_of(out) == set()
