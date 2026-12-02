@@ -2,7 +2,7 @@
 # --target-version below, along with the test matrix in
 # .github/workflows/test.yml and env_list in pyproject.toml.
 default_language_version:
-  python: python3.10
+  python: python3.11
 
 repos:
   - repo: https://github.com/PyCQA/isort
@@ -16,7 +16,7 @@ repos:
       - id: black
         args:
           [
-            "--target-version=py310",
+            "--target-version=py311",
           ]
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
