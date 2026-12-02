@@ -137,6 +137,16 @@ vobject 1.0.0 (unreleased)
 * vCard 4.0's `ORG-DIRECTORY` (RFC 6715) and `CONTACT-URI` (RFC 8605) are
   URIs too, and `DEATHDATE` (RFC 6474) a date-and-or-time, so they aren't
   escaped either.
+* vCard date, time, offset, language and location values are read as
+  typed values (all `str` subclasses, with the text as written):
+  `BDAY`, `ANNIVERSARY` and `DEATHDATE` as `vobject.values.DateAndOrTime`,
+  4.0 `REV` and `CREATED` as `Timestamp` (3.0 `REV`, which may be a date,
+  as `DateAndOrTime`), `TZ` offsets as `UtcOffset`, `LANG` and `LANGUAGE`
+  as `LanguageTag`, and `GEO` as `Geo`.  So `card.bday.value.to_python()`
+  gives a `datetime.date`, and `card.geo.value.latitude` a float.  A value
+  that doesn't parse, such as `BDAY:circa 1800`, stays a plain `str`.
+  This includes vCard 2.1's `BDAY`, `REV`, `TZ` and `GEO` (`lat,lon`),
+  and its `URL` and `VALUE=URL` values, which are `Uri`s.
 * A URI written with text escapes, such as `URL:http\://x/a\,b` or the
   `PHOTO:data:image/png\;base64\,...` that earlier vobject releases wrote
   in vCard 4.0 cards, is read without them (a backslash can't be part of

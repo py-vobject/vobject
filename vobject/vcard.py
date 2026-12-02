@@ -18,7 +18,7 @@ from .base import (
     str_,
 )
 from .icalendar import stringToTextValues
-from .values import ClientPidMap, Gender, Uri
+from .values import ClientPidMap, DateAndOrTime, Gender, Geo, LanguageTag, Timestamp, Uri, UtcOffset
 
 logger = logging.getLogger(__name__)
 
@@ -328,11 +328,26 @@ class VCardBehavior(behavior.Behavior):
     defaultBehavior = VCardTextBehavior
 
 
-# vCard 3.0 properties whose value type is a URI: URL (RFC 2426), SOURCE
-# (RFC 2425), IMPP (RFC 4770), FBURL, CALADRURI, CAPURI and CALURI (RFC
-# 2739).  The others are text, or binary with ENCODING=b; a VALUE parameter
-# overrides the default.
-VCARD_3_0_VALUE_TYPES = dict.fromkeys("URL SOURCE IMPP FBURL CALADRURI CAPURI CALURI".split(), "uri")
+# vCard 3.0 properties whose default value type isn't text (RFC 2426): URIs
+# are URL (RFC 2426), SOURCE (RFC 2425), IMPP (RFC 4770), FBURL, CALADRURI,
+# CAPURI and CALURI (RFC 2739).  The others are text, or binary with
+# ENCODING=b; a VALUE parameter overrides the default.
+VCARD_3_0_VALUE_TYPES = {
+    **dict.fromkeys("URL SOURCE IMPP FBURL CALADRURI CAPURI CALURI".split(), "uri"),
+    "BDAY": "date",  # or date-time
+    "REV": "date-time",  # or date
+    "TZ": "utc-offset",  # or text
+    "GEO": "geo",  # lat;lon
+}
+
+# vCard 2.1 properties whose default value type isn't text (vCard 2.1
+# sections 2.2.4, 2.4.5, 2.4.6, 2.6.2; URL).  2.1 spells a URI value
+# VALUE=URL (see valueType()).
+VCARD_2_1_VALUE_TYPES = {"URL": "uri", "BDAY": "date", "REV": "date-time", "TZ": "utc-offset", "GEO": "geo"}  # lat,lon
+
+# Value types read as DateAndOrTime: in 3.0, BDAY and REV may be either a
+# date or a date-time whatever the VALUE says.
+_DATE_TIME_TYPES = ("date-and-or-time", "date", "time", "date-time")
 
 _URI_ESCAPE_RE = re.compile(r"\\([,;:\\])")
 
@@ -405,7 +420,10 @@ class VCard3_0(VCardBehavior):
     def valueType(cls, line):
         """line's value type: its VALUE parameter, else the default."""
         values = line.params.get("VALUE")
-        return str(values[0]).lower() if values else cls.defaultValueType(line)
+        if not values:
+            return cls.defaultValueType(line)
+        kind = str(values[0]).lower()
+        return "uri" if kind == "url" else kind  # vCard 2.1 spells it URL
 
     @classmethod
     def typedValue(cls, line):
@@ -420,16 +438,35 @@ class VCard3_0(VCardBehavior):
         kind = cls.valueType(line)
         if kind == "uri":
             value = unescapeUri(value)
-        try:
-            if kind == "uri":
-                return Uri(value)
-            if kind == "gender":
-                return Gender(value)
-            if kind == "clientpidmap":
-                return ClientPidMap(value)
-        except ValueError:
-            pass
-        return value
+        typed = cls._typedValue(line, kind, value)
+        return value if typed is None else typed
+
+    @staticmethod
+    def _typedValue(line, kind, value):
+        """value as kind's class, or None if it has none or doesn't parse."""
+        name = line.name.upper()
+        if name == "GEO" and kind in ("uri", "geo"):
+            # A geo: URI (4.0) or lat;lon (3.0); otherwise a 4.0 GEO is a URI.
+            classes = (Geo, Uri) if kind == "uri" else (Geo,)
+        elif name == "TZ" and kind == "text" and "VALUE" not in line.params:
+            # RFC 6350's default is text, but its own example writes TZ:-0500.
+            classes = (UtcOffset,)
+        else:
+            classes = {
+                **dict.fromkeys(_DATE_TIME_TYPES, (DateAndOrTime,)),
+                "timestamp": (Timestamp,),
+                "language-tag": (LanguageTag,),
+                "utc-offset": (UtcOffset,),
+                "uri": (Uri,),
+                "gender": (Gender,),
+                "clientpidmap": (ClientPidMap,),
+            }.get(kind, ())
+        for cls_ in classes:
+            try:
+                return cls_(value)
+            except ValueError:
+                pass
+        return None
 
     @classmethod
     def after_read(cls, obj):
@@ -544,11 +581,7 @@ class VCard2_1(VCard3_0):
         """1 if the line has PREF (bare or as a TYPE), else None (internal)."""
         return _preferenceOf(_typesOf21(line))
 
-    valueTypes = {}  # no URI defaults: 2.1 doesn't escape commas anyway
-
-    @classmethod
-    def after_read(cls, obj):
-        """vCard 2.1 values keep their plain str type."""
+    valueTypes = VCARD_2_1_VALUE_TYPES
 
     encodingRules = encodings.VCARD_2_1
     charsetParameterAllowed = True
@@ -771,9 +804,11 @@ class VCard4_0(VCard3_0):
 
     - Each property has a default value type (VCARD_4_0_VALUE_TYPES, e.g.
       PHOTO and URL are URIs), so values that aren't text are never
-      backslash-escaped.  URI values are read as ``vobject.values.Uri``, GENDER and
-      CLIENTPIDMAP as ``Gender`` and ``ClientPidMap`` (a value
-      that doesn't parse stays a str).
+      backslash-escaped.  Values are read as their type's class from
+      ``vobject.values`` (see typedValue(), shared with 3.0): ``Uri``,
+      ``DateAndOrTime``, ``Timestamp``, ``UtcOffset``, ``LanguageTag``,
+      ``Geo``, ``Gender`` and ``ClientPidMap`` (a value that doesn't parse
+      stays a str).
     - No ENCODING parameter.  A 3.0-style ``ENCODING=b`` value is read as
       bytes; conforming writes it as a data: URI.
     - List parameters (TYPE, PID, SORT-AS) are split into values however
