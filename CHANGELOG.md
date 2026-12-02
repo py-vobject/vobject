@@ -129,6 +129,12 @@ vobject 1.0.0 (unreleased)
     bytes and written as a `data:` URI, such as
     `PHOTO:data:image/jpeg;base64,...`; `validate()` reports it.
 * `vobject.vCard(version="4.0")` creates a vCard 4.0 card.
+* vCard 3.0 and 4.0 `NICKNAME` is a list of nicknames, as RFC 2426 and
+  RFC 6350 define it (like `CATEGORIES`): `NICKNAME:Johnny,JQP` reads as
+  `["Johnny", "JQP"]` and is written back as it was, instead of
+  `NICKNAME:Johnny\,JQP` (one nickname).  Behaviour change: the value is
+  a list even for a single nickname.  A `str` set from code is written as
+  one nickname.  vCard 2.1 has no `NICKNAME`, so it's unchanged there.
 * vCard validation follows each version's rules:
   * vCard 3.0 requires `N` as well as `FN` (RFC 2426 section 5).  When a
     card has no `N`, `serialize()` adds an empty `N:;;;;`, as it adds
