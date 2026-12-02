@@ -278,16 +278,21 @@ class VBase:
         if behavior:
             if DEBUG:
                 logger.debug("serializing %s with behavior %s", self.name, self.behavior)
-            undo = (
-                behavior.conform(self, transfer_encoding=transfer_encoding, output=output, charset=object_charset)
-                if conform
-                else None
-            )
+            undoNative = behavior.writeNativeValues(self)
             try:
-                return behavior.serialize(self, buf, lineLength, validate, *args, **flags, **kwargs)
+                undo = (
+                    behavior.conform(self, transfer_encoding=transfer_encoding, output=output, charset=object_charset)
+                    if conform
+                    else None
+                )
+                try:
+                    return behavior.serialize(self, buf, lineLength, validate, *args, **flags, **kwargs)
+                finally:
+                    if undo is not None:
+                        undo()
             finally:
-                if undo is not None:
-                    undo()
+                if undoNative is not None:
+                    undoNative()
         else:
             if DEBUG:
                 logger.debug("serializing %s without behavior", self.name)

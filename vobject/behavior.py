@@ -167,6 +167,16 @@ class Behavior:
         raise base.NativeError("No transformFromNative defined")
 
     @classmethod
+    def writeNativeValues(cls, obj):
+        """
+        Before writing obj, replace any Python-native values its version
+        writes as text (e.g. a vCard BDAY given as a datetime.date), and
+        return a function that puts them back, or None if nothing changed.
+        Runs whatever conform= says: a native value can't be written as it is.
+        """
+        return None
+
+    @classmethod
     def generateImplicitParameters(cls, obj):
         """Generate any required information that don't yet exist."""
 

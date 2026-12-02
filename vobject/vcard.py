@@ -1,6 +1,7 @@
 """Definitions and behavior for vCard 3.0"""
 
 import codecs
+import datetime
 import logging
 import re
 
@@ -468,6 +469,65 @@ class VCard3_0(VCardBehavior):
                 pass
         return None
 
+    # Dates and offsets set from code are written in ISO 8601's extended
+    # form (1996-04-15, -05:00), as RFC 2426's examples and 3.0 clients do;
+    # vCard 4.0 uses the basic form.
+    extendedDateForm = True
+
+    @classmethod
+    def nativeValueText(cls, line):
+        """
+        Return the text to write for line's Python-native value (a date,
+        datetime or time for a date property, a timedelta or fixed-offset
+        datetime.timezone for TZ), or None if it isn't one of those.
+        Raises VObjectError for a value the property's type can't hold.
+        """
+        value = line.value
+        kind = cls.valueType(line)
+        if isinstance(value, (datetime.timedelta, datetime.timezone)):
+            offset_kind = kind == "utc-offset" or (line.name.upper() == "TZ" and "VALUE" not in line.params)
+            return cls._offsetText(value) if offset_kind else None
+        if not isinstance(value, (datetime.date, datetime.time)) or kind not in (*_DATE_TIME_TYPES, "timestamp"):
+            return None
+        is_datetime = isinstance(value, datetime.datetime)
+        is_time = isinstance(value, datetime.time)
+        if (kind == "timestamp" and not is_datetime) or (is_time and (cls.extendedDateForm or kind == "date")):
+            raise VObjectError(
+                f"{line.name} in vCard {cls.versionString} can't be a {type(value).__name__}: "
+                f"its value type is {kind}"
+            )
+        if not cls.extendedDateForm:
+            return str(DateAndOrTime.from_python(value))
+        if not is_datetime:
+            return value.isoformat()
+        text = value.replace(microsecond=0).isoformat()
+        return text[: -len("+00:00")] + "Z" if value.utcoffset() == datetime.timedelta(0) else text
+
+    @classmethod
+    def _offsetText(cls, value):
+        if isinstance(value, datetime.timezone):
+            value = value.utcoffset(None)
+        text = str(UtcOffset.from_timedelta(value))
+        return f"{text[:3]}:{text[3:]}" if cls.extendedDateForm else text
+
+    @classmethod
+    def writeNativeValues(cls, obj):
+        """Write native dates and offsets as text (see nativeValueText())."""
+        if not isinstance(obj, Component):
+            return None
+        saved = []
+        for line in obj.lines():
+            text = cls.nativeValueText(line)
+            if text is not None:
+                saved.append((line, line.value))
+                line.value = text
+
+        def undo():
+            for line, value in reversed(saved):
+                line.value = value
+
+        return undo if saved else None
+
     @classmethod
     def after_read(cls, obj):
         """Give values their value type's class (see typedValue())."""
@@ -821,6 +881,7 @@ class VCard4_0(VCard3_0):
     versionString = "4.0"
     encodingRules = encodings.VCARD_4_0
     valueTypes = VCARD_4_0_VALUE_TYPES
+    extendedDateForm = False  # RFC 6350's basic form: 19960415, -0500
     structuredComponents = {"N": 7, "ADR": 18}  # RFC 9554
     paramCaretEscaping = True  # RFC 6868 updates RFC 6350
 
