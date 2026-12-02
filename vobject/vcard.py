@@ -1,8 +1,12 @@
 """Definitions and behavior for vCard 3.0"""
 
+# pylint: disable=too-many-lines
+
 import codecs
+import datetime
 import logging
 import re
+import zoneinfo
 
 from . import behavior, encodings
 from .base import (
@@ -468,6 +472,95 @@ class VCard3_0(VCardBehavior):
                 pass
         return None
 
+    # Dates and offsets set from code are written in ISO 8601's extended
+    # form (1996-04-15, -05:00), as RFC 2426's examples and 3.0 clients do;
+    # vCard 4.0 uses the basic form.
+    extendedDateForm = True
+    # The VALUE parameter TZ needs for a UTC offset (None: it's the default)
+    # and for a time zone name (3.0's TZ defaults to utc-offset).
+    tzOffsetValue = None
+    tzNameValue = "text"
+
+    @classmethod
+    def nativeValueText(cls, line):
+        """
+        Return ``(text, value_type)`` to write for line's Python-native
+        value, or None if it isn't one: a date, datetime or time for a date
+        property; for TZ, a timedelta or fixed-offset datetime.timezone (a
+        UTC offset) or a zoneinfo.ZoneInfo (its name, as RFC 6350 prefers).
+        value_type is the VALUE parameter the line then needs, or None.
+        Raises VObjectError for a value the property's type can't hold.
+        """
+        value = line.value
+        kind = cls.valueType(line)
+        is_tz = line.name.upper() == "TZ"
+        if isinstance(value, zoneinfo.ZoneInfo) and is_tz:
+            return cls._zoneNameText(line, value)
+        if isinstance(value, (datetime.timedelta, datetime.timezone)):
+            if kind == "utc-offset":
+                return cls._offsetText(value), None
+            if is_tz and "VALUE" not in line.params:
+                return cls._offsetText(value), cls.tzOffsetValue
+            return None
+        if not isinstance(value, (datetime.date, datetime.time)) or kind not in (*_DATE_TIME_TYPES, "timestamp"):
+            return None
+        return cls._dateText(line, value, kind), None
+
+    @classmethod
+    def _dateText(cls, line, value, kind):
+        is_datetime = isinstance(value, datetime.datetime)
+        is_time = isinstance(value, datetime.time)
+        if (kind == "timestamp" and not is_datetime) or (is_time and (cls.extendedDateForm or kind == "date")):
+            raise VObjectError(
+                f"{line.name} in vCard {cls.versionString} can't be a {type(value).__name__}: "
+                f"its value type is {kind}"
+            )
+        if not cls.extendedDateForm:
+            return str(DateAndOrTime.from_python(value))
+        if not is_datetime:
+            return value.isoformat()
+        text = value.replace(microsecond=0).isoformat()
+        return text[: -len("+00:00")] + "Z" if value.utcoffset() == datetime.timedelta(0) else text
+
+    @classmethod
+    def _zoneNameText(cls, line, value):
+        if cls.tzNameValue is False:
+            raise VObjectError(f"TZ in vCard {cls.versionString} is a UTC offset: it can't be a time zone name")
+        if value.key is None:
+            raise VObjectError("TZ can't be a ZoneInfo without a key (one made with ZoneInfo.from_file())")
+        values = line.params.get("VALUE")
+        if values and str(values[0]).lower() != "text":
+            raise VObjectError(f"TZ;VALUE={values[0]} can't be a time zone name")
+        return value.key, None if values else cls.tzNameValue
+
+    @classmethod
+    def _offsetText(cls, value):
+        if isinstance(value, datetime.timezone):
+            value = value.utcoffset(None)
+        text = str(UtcOffset.from_timedelta(value))
+        return f"{text[:3]}:{text[3:]}" if cls.extendedDateForm else text
+
+    @classmethod
+    def writeNativeValues(cls, obj):
+        """Write native dates and offsets as text (see nativeValueText())."""
+        if not isinstance(obj, Component):
+            return None
+        saved = []
+        for line in obj.lines():
+            native = cls.nativeValueText(line)
+            if native is not None:
+                text, value_type = native
+                saved.append((line, line.value, line.params))
+                line.value = text
+                if value_type is not None:
+                    line.params = {**line.params, "VALUE": [value_type]}
+
+        def undo():
+            for line, value, params in reversed(saved):
+                line.value, line.params = value, params
+
+        return undo if saved else None
+
     @classmethod
     def after_read(cls, obj):
         """Give values their value type's class (see typedValue())."""
@@ -582,6 +675,7 @@ class VCard2_1(VCard3_0):
         return _preferenceOf(_typesOf21(line))
 
     valueTypes = VCARD_2_1_VALUE_TYPES
+    tzNameValue = False  # 2.1's TZ is a UTC offset only (section 2.4.5)
 
     encodingRules = encodings.VCARD_2_1
     charsetParameterAllowed = True
@@ -821,6 +915,9 @@ class VCard4_0(VCard3_0):
     versionString = "4.0"
     encodingRules = encodings.VCARD_4_0
     valueTypes = VCARD_4_0_VALUE_TYPES
+    extendedDateForm = False  # RFC 6350's basic form: 19960415, -0500
+    tzOffsetValue = "utc-offset"  # RFC 6350 6.5.1: "Value and parameter MUST match"
+    tzNameValue = None  # text is the default
     structuredComponents = {"N": 7, "ADR": 18}  # RFC 9554
     paramCaretEscaping = True  # RFC 6868 updates RFC 6350
 
