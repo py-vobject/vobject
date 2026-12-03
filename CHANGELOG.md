@@ -3,8 +3,8 @@ Python vObject Release Notes
 
 vobject 1.0.0 (unreleased)
 --
-* Supports CPython 3.10 or later.
-  * **Drops support for Python 2.7 and Python 3.9 and earlier**
+* Supports CPython 3.11 or later.
+  * **Drops support for Python 2.7 and Python 3.10 and earlier**
 * Fix RDATE and EXDATE serialization.
   * `VALUE` is set from the native values' type, so periods built in code no
     longer need `VALUE=PERIOD`, and stale `VALUE` parameters are replaced.
