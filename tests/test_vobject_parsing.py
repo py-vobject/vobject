@@ -412,14 +412,8 @@ def test_quoted_printable_written_and_read_back_by_default():
 
 def test_empty_param_value_preserved_not_singleton():
     """Explicit empty parameter value (e.g. CN=) stays in params and serializes with '='."""
-    assert vobject.base.parseParams(";CN=;PARTSTAT=NEEDS-ACTION") == [
-        ["CN", ""],
-        ["PARTSTAT", "NEEDS-ACTION"],
-    ]
-    assert vobject.base.parseParams(";WORK;CN=") == [
-        ["WORK"],
-        ["CN", ""],
-    ]
+    assert vobject.base.parseParams(";CN=;PARTSTAT=NEEDS-ACTION") == [["CN", ""], ["PARTSTAT", "NEEDS-ACTION"]]
+    assert vobject.base.parseParams(";WORK;CN=") == [["WORK"], ["CN", ""]]
 
     ics = (
         "BEGIN:VCALENDAR\r\n"
