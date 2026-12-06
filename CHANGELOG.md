@@ -108,6 +108,13 @@ vobject 1.0.0 (unreleased)
   `TypeError` when DTSTART had a timezone) (#68).
 * `getrruleset()` no longer raises `TypeError` when only one of DTSTART and
   a DATE-TIME EXDATE or RDATE has a time zone; they're matched as UNTIL is.
+* `getrruleset()` includes the start of every period in an RDATE with
+  several PERIOD values; only the first was used (#211, #220).
+* UTC offsets with seconds, such as a historical local mean time of
+  +00:20:34, are written with their seconds (`+002034`) in generated
+  VTIMEZONEs instead of being cut to `+0020`; an offset that RFC 5545
+  can't express (a day or more, or a fraction of a second) raises
+  `ValueError` (#214, #223).
 * vCard 4.0 cards (`VERSION:4.0`) get their own `VCard4_0` behavior, so
   `card.behavior` is `VCard4_0` rather than `VCard3_0`.  For now it
   behaves like 3.0, except:
