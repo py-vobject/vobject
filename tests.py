@@ -615,6 +615,33 @@ class TestVobject(unittest.TestCase):
                 card.serialize(buf=textbuf)
                 self.assertEqual(textbuf.getvalue(), expected)
 
+    def test_empty_parameter_value_kept(self):
+        """
+        A parameter with an explicit empty value (CN=) stays a parameter and
+        is written back with its '=', instead of becoming a bare (vCard 2.1
+        style) parameter, which isn't valid elsewhere (backport of #225).
+        """
+        self.assertEqual(base.parseParams(";CN=;PARTSTAT=NEEDS-ACTION"), [["CN", ""], ["PARTSTAT", "NEEDS-ACTION"]])
+        self.assertEqual(base.parseParams(";WORK;CN="), [["WORK"], ["CN", ""]])
+
+        cal = base.readOne(
+            u"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VEVENT\r\nUID:x\r\n"
+            u"DTSTAMP:20240101T000000Z\r\nDTSTART;TZID=:20240101T000000\r\n"
+            u"ATTENDEE;CN=;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:user@example.com\r\n"
+            u"END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        attendee = cal.vevent.attendee
+        self.assertEqual(attendee.singletonparams, [])
+        self.assertEqual(attendee.params["CN"], [u""])
+        text = cal.serialize()
+        self.assertIn(u"\r\nATTENDEE;CN=;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:user@example.com\r\n", text)
+        # An empty TZID= used to be read as a time zone named "TZID".
+        self.assertIn(u"\r\nDTSTART;TZID=:20240101T000000\r\n", text)
+
+        card = base.readOne(u"BEGIN:VCARD\r\nVERSION:2.1\r\nFN:x\r\nN:x;;;;\r\nTEL;WORK;X-A=:1\r\nEND:VCARD\r\n")
+        self.assertEqual(card.tel.singletonparams, ["WORK"])
+        self.assertIn(u"\r\nTEL;WORK;X-A=:1\r\n", card.serialize())
+
     def test_line_break_in_parameter_value_raises(self):
         """
         A line break in a parameter value can't be written: it would break
