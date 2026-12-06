@@ -2,8 +2,10 @@
 
 from __future__ import print_function
 
+import copy
 import datetime
 import io
+import pickle
 
 import dateutil
 import re
@@ -2340,6 +2342,329 @@ class TestVtimezoneYears(unittest.TestCase):
         self.assertIn(default, serialized)
         self.assertTrue(any("America/Chicago" in r.getMessage() and "1994-2030" in r.getMessage()
                             for r in handler.records))
+
+
+class TestTzidScoping(unittest.TestCase):
+    """
+    Tests for ZoneInfo TZID fallback and per-VCALENDAR VTIMEZONE scoping (#155).
+    """
+
+    us_eastern = (
+        "BEGIN:VTIMEZONE\r\n"
+        "TZID:US/Eastern\r\n"
+        "BEGIN:STANDARD\r\n"
+        "DTSTART:20001029T020000\r\n"
+        "RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10;UNTIL=20061029T060000Z\r\n"
+        "TZNAME:EST\r\n"
+        "TZOFFSETFROM:-0400\r\n"
+        "TZOFFSETTO:-0500\r\n"
+        "END:STANDARD\r\n"
+        "BEGIN:STANDARD\r\n"
+        "DTSTART:20071104T020000\r\n"
+        "RRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH=11\r\n"
+        "TZNAME:EST\r\n"
+        "TZOFFSETFROM:-0400\r\n"
+        "TZOFFSETTO:-0500\r\n"
+        "END:STANDARD\r\n"
+        "BEGIN:DAYLIGHT\r\n"
+        "DTSTART:20000402T020000\r\n"
+        "RRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH=4;UNTIL=20060402T070000Z\r\n"
+        "TZNAME:EDT\r\n"
+        "TZOFFSETFROM:-0500\r\n"
+        "TZOFFSETTO:-0400\r\n"
+        "END:DAYLIGHT\r\n"
+        "BEGIN:DAYLIGHT\r\n"
+        "DTSTART:20070311T020000\r\n"
+        "RRULE:FREQ=YEARLY;BYDAY=2SU;BYMONTH=3\r\n"
+        "TZNAME:EDT\r\n"
+        "TZOFFSETFROM:-0500\r\n"
+        "TZOFFSETTO:-0400\r\n"
+        "END:DAYLIGHT\r\n"
+        "END:VTIMEZONE\r\n"
+    )
+
+    def test_tzid_fallback_recurrence_across_dst(self):
+        if icalendar.zoneinfo is None:
+            self.skipTest("zoneinfo not available")
+        ics = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:tzid-only-weekly\r\n"
+            "DTSTART;TZID=America/Chicago:20270301T090000\r\n"
+            "RRULE:FREQ=WEEKLY;COUNT=4\r\n"
+            "SUMMARY:Weekly DST\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        cal = base.readOne(ics)
+        utc_hours = [dt.astimezone(utc).strftime("%Y%m%dT%H%M") for dt in cal.vevent.getrruleset()]
+        self.assertEqual(utc_hours, ["20270301T1500", "20270308T1500", "20270315T1400", "20270322T1400"])
+
+        fall_ics = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:tzid-only-fall\r\n"
+            "DTSTART;TZID=America/Chicago:20271025T090000\r\n"
+            "RRULE:FREQ=WEEKLY;COUNT=4\r\n"
+            "SUMMARY:Fall Back\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        fall_cal = base.readOne(fall_ics)
+        fall_utc = [dt.astimezone(utc).strftime("%Y%m%dT%H%M") for dt in fall_cal.vevent.getrruleset()]
+        self.assertEqual(fall_utc, ["20271025T1400", "20271101T1400", "20271108T1500", "20271115T1500"])
+
+    def test_tzid_fallback_does_not_poison_vtimezone(self):
+        bare_ics = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:bare-chicago\r\n"
+            "DTSTART;TZID=America/Chicago:20270301T090000\r\n"
+            "SUMMARY:Bare TZID\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        base.readOne(bare_ics)
+        self.assertIsNone(icalendar.getTzid("America/Chicago", smart=False))
+
+        vtz_ics = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VTIMEZONE\r\n"
+            "TZID:America/Chicago\r\n"
+            "BEGIN:STANDARD\r\n"
+            "DTSTART:20071104T020000\r\n"
+            "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU\r\n"
+            "TZOFFSETFROM:-0500\r\n"
+            "TZOFFSETTO:-0600\r\n"
+            "TZNAME:CST\r\n"
+            "END:STANDARD\r\n"
+            "BEGIN:DAYLIGHT\r\n"
+            "DTSTART:20070311T020000\r\n"
+            "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU\r\n"
+            "TZOFFSETFROM:-0600\r\n"
+            "TZOFFSETTO:-0500\r\n"
+            "TZNAME:CDT\r\n"
+            "END:DAYLIGHT\r\n"
+            "END:VTIMEZONE\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:vtz-chicago\r\n"
+            "DTSTART;TZID=America/Chicago:20270301T090000\r\n"
+            "RRULE:FREQ=WEEKLY;COUNT=4\r\n"
+            "SUMMARY:With VTIMEZONE\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        cal = base.readOne(vtz_ics)
+        if icalendar.zoneinfo is not None:
+            self.assertNotIsInstance(cal.vevent.dtstart.value.tzinfo, icalendar.zoneinfo.ZoneInfo)
+        utc_hours = [dt.astimezone(utc).strftime("%Y%m%dT%H%M") for dt in cal.vevent.getrruleset()]
+        self.assertEqual(utc_hours, ["20270301T1500", "20270308T1500", "20270315T1400", "20270322T1400"])
+
+    def test_vtimezone_scoped_per_calendar(self):
+        cal1_ics = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VTIMEZONE\r\n"
+            "TZID:CustomTestZone\r\n"
+            "BEGIN:STANDARD\r\n"
+            "DTSTART:20000101T000000\r\n"
+            "TZOFFSETFROM:+0200\r\n"
+            "TZOFFSETTO:+0200\r\n"
+            "TZNAME:CTZ1\r\n"
+            "END:STANDARD\r\n"
+            "END:VTIMEZONE\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:custom-1\r\n"
+            "DTSTART;TZID=CustomTestZone:20270601T120000\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        cal2_ics = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VTIMEZONE\r\n"
+            "TZID:CustomTestZone\r\n"
+            "BEGIN:STANDARD\r\n"
+            "DTSTART:20000101T000000\r\n"
+            "TZOFFSETFROM:-0400\r\n"
+            "TZOFFSETTO:-0400\r\n"
+            "TZNAME:CTZ2\r\n"
+            "END:STANDARD\r\n"
+            "END:VTIMEZONE\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:custom-2\r\n"
+            "DTSTART;TZID=CustomTestZone:20270601T120000\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        cal1 = base.readOne(cal1_ics)
+        cal2 = base.readOne(cal2_ics)
+        self.assertEqual(cal1.vevent.dtstart.value.utcoffset(), datetime.timedelta(hours=2))
+        self.assertEqual(cal2.vevent.dtstart.value.utcoffset(), datetime.timedelta(hours=-4))
+        self.assertIsNone(icalendar.getTzid("CustomTestZone", smart=False))
+        self.assertIn("TZOFFSETTO:+0200", cal1.serialize())
+        self.assertIn("TZOFFSETTO:-0400", cal2.serialize())
+
+    def test_tzid_fallback_invalid_names(self):
+        """
+        Invalid TZIDs resolve to None, each logged as unknown (captured here,
+        so the expected errors don't clutter the test output); a path is
+        never read as a time zone file.
+        """
+        bad_tzids = ("America", "Nope/Zone", "../etc/passwd", "/etc/passwd", "A" * 300)
+        handler = _ListHandler()
+        root = logging.getLogger()
+        root.addHandler(handler)
+        try:
+            self.assertIsNone(icalendar.getTzid(None))
+            self.assertIsNone(icalendar.getTzid(""))
+            for bad_tzid in bad_tzids:
+                self.assertIsNone(icalendar.getTzid(bad_tzid))
+        finally:
+            root.removeHandler(handler)
+        messages = [r.getMessage() for r in handler.records]
+        for bad_tzid in bad_tzids:
+            self.assertTrue(any(repr(bad_tzid) in m for m in messages), bad_tzid)
+
+    def test_tzid_fallback_historical_and_irregular_zones(self):
+        chicago_1995 = base.readOne(
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:chicago-1995\r\n"
+            "DTSTART;TZID=America/Chicago:19950715T120000\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        self.assertEqual(
+            chicago_1995.vevent.dtstart.value.astimezone(utc),
+            datetime.datetime(1995, 7, 15, 17, 0, tzinfo=utc),
+        )
+
+        jerusalem_2027 = base.readOne(
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:jerusalem-2027\r\n"
+            "DTSTART;TZID=Asia/Jerusalem:20270326T120000\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        self.assertEqual(
+            jerusalem_2027.vevent.dtstart.value.astimezone(utc),
+            datetime.datetime(2027, 3, 26, 9, 0, tzinfo=utc),
+        )
+
+    def test_zoneinfo_vtimezone_serialization(self):
+        if icalendar.zoneinfo is None:
+            self.skipTest("zoneinfo not available")
+        cal = base.Component("VCALENDAR")
+        cal.setBehavior(icalendar.VCalendar2_0)
+        ev = cal.add("vevent")
+        ev.add("dtstart").value = datetime.datetime(
+            2008, 10, 12, 9, tzinfo=icalendar.zoneinfo.ZoneInfo("US/Eastern")
+        )
+        serialized = cal.serialize()
+        self.assertIn(self.us_eastern.replace("\r\n", "\n"), serialized.replace("\r\n", "\n"))
+
+        chicago = icalendar.TimezoneComponent(
+            tzinfo=icalendar.zoneinfo.ZoneInfo("America/Chicago")
+        ).serialize()
+        self.assertIn("TZID:America/Chicago", chicago)
+        self.assertIn("DTSTART:20070311T020000", chicago)
+        self.assertIn("DTSTART:20071104T020000", chicago)
+        self.assertIn("TZOFFSETFROM:-0600", chicago)
+        self.assertIn("TZOFFSETTO:-0500", chicago)
+        self.assertIn("TZOFFSETFROM:-0500", chicago)
+        self.assertIn("TZOFFSETTO:-0600", chicago)
+
+    def test_duplicate_and_pickle_preserve_vtimezone_scoping(self):
+        ics = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VTIMEZONE\r\n"
+            "TZID:America/Chicago\r\n"
+            "BEGIN:STANDARD\r\n"
+            "DTSTART:19700101T000000\r\n"
+            "TZOFFSETFROM:+0100\r\n"
+            "TZOFFSETTO:+0100\r\n"
+            "TZNAME:TEST\r\n"
+            "END:STANDARD\r\n"
+            "END:VTIMEZONE\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:dup-1\r\n"
+            "DTSTART;TZID=America/Chicago:20260101T120000\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        cal = base.readOne(ics)
+
+        dup = cal.duplicate(cal)
+        dup.vevent.dtstart.value = "20260101T120000"
+        dup.vevent.dtstart.isNative = False
+        dup.vevent.dtstart.params = {"TZID": ["America/Chicago"]}
+        dup.transformChildrenToNative()
+        self.assertEqual(dup.vevent.dtstart.value.utcoffset(), datetime.timedelta(hours=1))
+
+        tz_only = base.readOne(ics)
+        del tz_only.contents["vevent"]
+        self.assertEqual(copy.deepcopy(tz_only).vtimezone.tzid.value, "America/Chicago")
+        self.assertEqual(pickle.loads(pickle.dumps(tz_only)).vtimezone.tzid.value, "America/Chicago")
+
+    def test_tzid_fallback_case_insensitive(self):
+        if icalendar.zoneinfo is None:
+            self.skipTest("zoneinfo not available")
+        tz = icalendar.getTzid("america/chicago")
+        self.assertIsInstance(tz, icalendar.zoneinfo.ZoneInfo)
+        self.assertEqual(tz.key, "America/Chicago")
+
+    def test_tzinfo_eq_zoneinfo_and_pytz(self):
+        if icalendar.zoneinfo is None:
+            self.skipTest("zoneinfo not available")
+        try:
+            import pytz
+        except ImportError:
+            self.skipTest("pytz not installed")
+
+        for name in ("America/Chicago", "Australia/Sydney", "Asia/Jerusalem"):
+            zi = icalendar.zoneinfo.ZoneInfo(name)
+            pz = pytz.timezone(name)
+            self.assertTrue(icalendar.tzinfo_eq(zi, pz, 2026, 2027))
+            self.assertTrue(icalendar.tzinfo_eq(pz, zi, 2026, 2027))
+
+    def test_zoneinfo_nuuk_historical_until_roundtrip(self):
+        if icalendar.zoneinfo is None:
+            self.skipTest("zoneinfo not available")
+        ics = (
+            "BEGIN:VCALENDAR\r\n"
+            "VERSION:2.0\r\n"
+            "PRODID:-//Test//EN\r\n"
+            "BEGIN:VEVENT\r\n"
+            "UID:nuuk-2026\r\n"
+            "DTSTART;TZID=America/Nuuk:20261030T120000\r\n"
+            "RRULE:FREQ=DAILY;COUNT=5\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n"
+        )
+        cal = base.readOne(ics)
+        before = [dt.utcoffset() for dt in cal.vevent.getrruleset()]
+        reparsed = base.readOne(cal.serialize())
+        after = [dt.utcoffset() for dt in reparsed.vevent.getrruleset()]
+        self.assertEqual(before, after)
+        self.assertEqual(after[-1], datetime.timedelta(hours=-2))
 
 
 if __name__ == '__main__':
