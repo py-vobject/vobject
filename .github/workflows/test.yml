@@ -1,5 +1,12 @@
 name: build
-on: [push]
+# Pull requests from forks run here too (read-only token, no secrets);
+# pushes only for branch-0.9 itself, so a PR's own branch isn't tested twice.
+on:
+  pull_request:
+  push:
+    branches: [ branch-0.9 ]
+permissions:
+  contents: read
 jobs:
   run-tests:
     # ubuntu-latest (26.04) has no setup-python builds for 3.8 or 3.9.
