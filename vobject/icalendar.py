@@ -453,7 +453,14 @@ class RecurringComponent(Component):
     def get_rruleset_rdate_exdate(self, line, addfunc, dtstart=None):
         """Add RDATE and EXDATE properties to the rruleset."""
         if type(line.value[0]) is datetime.datetime:
-            list(map(addfunc, line.value))
+            for dt in line.value:
+                # Match DTSTART's time zone handling, as UNTIL does
+                if isinstance(dtstart, datetime.datetime) and dtstart.tzinfo is not None:
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=dtstart.tzinfo)
+                elif isinstance(dtstart, datetime.date):
+                    dt = dt.replace(tzinfo=None)
+                addfunc(dt)
         elif type(line.value[0]) is datetime.date:
             for dt in line.value:
                 if isinstance(dtstart, datetime.datetime):
