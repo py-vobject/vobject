@@ -457,7 +457,17 @@ class RecurringComponent(Component):
 
                 if name in DATENAMES:
                     if type(line.value[0]) == datetime.datetime:
-                        list(map(addfunc, line.value))
+                        for dt in line.value:
+                            # Match DTSTART's time zone handling, as UNTIL
+                            # does: a floating value takes DTSTART's time
+                            # zone, and a zoned value is read as floating
+                            # when DTSTART is a DATE or floating.
+                            if isinstance(dtstart, datetime.datetime) and dtstart.tzinfo is not None:
+                                if dt.tzinfo is None:
+                                    dt = dt.replace(tzinfo=dtstart.tzinfo)
+                            elif isinstance(dtstart, datetime.date):
+                                dt = dt.replace(tzinfo=None)
+                            addfunc(dt)
                     elif type(line.value[0]) == datetime.date:
                         for dt in line.value:
                             if isinstance(dtstart, datetime.datetime):

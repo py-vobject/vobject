@@ -1596,6 +1596,34 @@ class TestIcalendar(unittest.TestCase):
         occurrences = list(base.readOne(raw).vevent.getrruleset())
         self.assertEqual(occurrences, [datetime.datetime(2026, 1, d) for d in (5, 6, 10)])
 
+    def test_recurrence_datetime_exdate_with_other_time_zone(self):
+        """
+        A DATE-TIME EXDATE is matched to DTSTART's time zone handling, as
+        UNTIL is: a floating EXDATE takes DTSTART's time zone, and a zoned
+        one is read as floating for a DATE or floating DTSTART (#224).
+        These used to raise TypeError when iterated.
+        """
+        vtimezone = (
+            u"BEGIN:VTIMEZONE\r\nTZID:America/New_York\r\nBEGIN:STANDARD\r\nDTSTART:20071104T020000\r\n"
+            u"RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU\r\nTZOFFSETFROM:-0400\r\nTZOFFSETTO:-0500\r\nEND:STANDARD\r\n"
+            u"BEGIN:DAYLIGHT\r\nDTSTART:20070311T020000\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU\r\n"
+            u"TZOFFSETFROM:-0500\r\nTZOFFSETTO:-0400\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE\r\n"
+        )
+        cases = [
+            (u"DTSTART;VALUE=DATE:20260107", u"EXDATE:20260114T000000Z"),  # Google all-day events
+            (u"DTSTART;TZID=America/New_York:20260107T090000", u"EXDATE:20260114T090000"),
+            (u"DTSTART:20260107T090000", u"EXDATE:20260114T090000Z"),
+        ]
+        for dtstart, exdate in cases:
+            raw = (
+                u"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\n" + vtimezone
+                + u"BEGIN:VEVENT\r\nUID:test\r\nDTSTAMP:20260101T000000Z\r\n" + dtstart
+                + u"\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\n" + exdate + u"\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            )
+            days = [dt.date() for dt in base.readOne(raw).vevent.getrruleset()]
+            self.assertEqual(len(days), 3, dtstart)
+            self.assertNotIn(datetime.date(2026, 1, 14), days)
+
     def test_recurrence_rdate_bad_explicit_date_value(self):
         raw = "BEGIN:VCALENDAR\r\n" \
               + "VERSION:2.0\r\n" \
