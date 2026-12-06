@@ -128,6 +128,10 @@ def registerTzid(tzid, tzinfo):
     __tzidMap[toUnicode(tzid)] = tzinfo
 
 
+# The shape of an IANA time zone name, e.g. America/Argentina/Buenos_Aires.
+_IANA_KEY_RE = re.compile(r"^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$")
+
+
 def getTzid(tzid, smart=True):
     """
     Return the tzid if it exists, or None.
@@ -155,14 +159,22 @@ def getTzid(tzid, smart=True):
             except (ValueError, OSError) as e:
                 logging.error("Unknown Timezone: %r (%s)", key, e)
         else:
-            try:
-                from pytz import timezone, UnknownTimeZoneError
+            # No zoneinfo (Python 2.7, or 3.6-3.8 without backports.zoneinfo):
+            # dateutil's zones get DST right, unlike pytz's fixed-offset
+            # localize().  They don't know their IANA name, so record the
+            # TZID asked for; pickTzid() writes it back.
+            # Only names shaped like IANA keys are looked up: gettz() reads
+            # any file named by an absolute path.
+            _tz = None
+            if _IANA_KEY_RE.match(key):
                 try:
-                    _tz = timezone(key)
-                except UnknownTimeZoneError as e:
-                    logging.error("Unknown Timezone: %r", e.args[0])
-            except ImportError as e:
-                logging.error(e)
+                    _tz = tz.gettz(key)
+                except (ValueError, IOError, OSError):
+                    _tz = None
+            if _tz is None:
+                logging.error("Unknown Timezone: %r", key)
+            elif not hasattr(_tz, 'tzid'):
+                _tz.tzid = key
     return _tz
 
 utc = tz.tzutc()
