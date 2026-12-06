@@ -121,6 +121,14 @@ def test_empty_altid_is_a_value():
     assert _card("N;ALTID=:Smith;John;;;", "N;ALTID=:Doe;Jane;;;").validate()
 
 
+def test_bare_altid_is_empty():
+    """vobject before 1.0 wrote an empty ALTID= as a bare ALTID: it still counts as empty."""
+    card = _card("N;ALTID;LANGUAGE=en:Smith;John;;;", "N;ALTID=;LANGUAGE=fr:Smith;Jean;;;")
+    assert card.contents["n"][0].singletonparams == ["ALTID"]
+    assert card.contents["n"][1].params["ALTID"] == [""]
+    assert card.validate()
+
+
 # ---------------------------------------------- internal TYPE/PREF readers
 
 
