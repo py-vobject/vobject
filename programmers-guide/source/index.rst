@@ -42,21 +42,35 @@ been imported like this:
 .. code-block:: python
     :linenos:
 
-    import vobject
+    >>> import vobject
 
 You can parse an existing contact (typically ``.vcf``) or calendar
 (typically ``.ics``) file, and get an iterator to the contained
-objects:
+objects.  A file can be opened in binary mode, or as text; here, a
+string stands in for the file's contents:
 
 .. code-block:: python
     :linenos:
 
-    with open("my-cards-file.vcf") as vo_stream:
-        for vo in vobject.readComponents(vo_stream):
-            vo.prettyPrint()
+    >>> import io
+    >>> cards = (
+    ...     "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Jane Doe\r\nN:Doe;Jane;;;\r\n"
+    ...     "ADR;TYPE=WORK,pref:;;42 Main Street;Springfield;IL;62701;USA\r\n"
+    ...     "END:VCARD\r\n"
+    ...     "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:John Doe\r\nN:Doe;John;;;\r\nEND:VCARD\r\n"
+    ... )
+    >>> for vo in vobject.readComponents(io.StringIO(cards)):
+    ...     print(vo.fn.value)
+    Jane Doe
+    John Doe
 
 If you only want to read a single object, you can use ``readOne()``
-rather than ``readComponents()``.
+rather than ``readComponents()``:
+
+.. code-block:: python
+    :linenos:
+
+    >>> item = vobject.readOne(cards)
 
 Given a Python instance of a vObject, you can then perform many
 operations on it.
@@ -68,7 +82,6 @@ You can get its name:
 
     >>> print(item.name)
     VCARD
-    >>>
 
 Get its children (if any):
 
@@ -76,6 +89,9 @@ Get its children (if any):
     :linenos:
 
     >>> list(item.getChildren())
+    [<VERSION{}[]3.0>, <FN{}[]Jane Doe>, <N{}[] Jane  Doe >, <ADR{'TYPE': ['WORK', 'pref']}[]42 Main Street
+    Springfield, IL 62701
+    USA>]
 
 or get its children in sorted order (alphabetic, except for the required
 children in the standard-specified order):
@@ -84,6 +100,9 @@ children in the standard-specified order):
     :linenos:
 
     >>> list(item.getSortedChildren())
+    [<VERSION{}[]3.0>, <ADR{'TYPE': ['WORK', 'pref']}[]42 Main Street
+    Springfield, IL 62701
+    USA>, <FN{}[]Jane Doe>, <N{}[] Jane  Doe >]
 
 When there are no children, an empty list is returned.
 
@@ -93,9 +112,8 @@ above), or using a function:
 .. code-block:: python
     :linenos:
 
-    >>> print(item.getChildValue("version")
+    >>> print(item.getChildValue("version"))
     3.0
-    >>>
 
 Or using the ``contents`` dictionary:
 
@@ -104,7 +122,6 @@ Or using the ``contents`` dictionary:
 
     >>> print(item.contents["version"][0].value)
     3.0
-    >>>
 
 Note two things when accessing the item's properties via the ``contents``
 dictionary: first, the dictionary is a collection is *lists*, so even
@@ -120,7 +137,6 @@ Or using their names to access them directly as attributes:
 
     >>> print(item.version.value)
     3.0
-    >>>
 
 When accessed as named attributes of the parsed item, singleton
 properties *aren't* a list: you can access their value directly.  If
@@ -132,7 +148,6 @@ as a dictionary:
 
     >>> print(item.contents["adr"][0].params)
     {'TYPE': ['WORK', 'pref']}
-    >>>
 
 Some values are structured types: names (NAME) and addresses (ADR) in
 vCards, for example:
@@ -145,7 +160,6 @@ vCards, for example:
     42 Main Street
     >>> print(address.country)
     USA
-    >>>
 
 vObjects can be created by parsing (as above), or by using a helper
 function:
@@ -171,16 +185,18 @@ generate its serialized string format:
     >>> entry = vobject.newFromBehavior("vjournal")
     >>> entry.add("summary").value = "Summary"
     >>> entry.add("description").value = "The whole description"
-    >>>
-    >>> entry.serialize()
-    'BEGIN:VJOURNAL\r\nDESCRIPTION:The whole description\r\n'
-    'DTSTAMP:20240331T013220Z\r\nSUMMARY:Summary\r\n'
-    'UID:20240331T015748Z - 66283@laptop.local\r\nEND:VJOURNAL\r\n'
-    >>>
+    >>> print(entry.serialize())
+    BEGIN:VJOURNAL
+    DESCRIPTION:The whole description
+    DTSTAMP:...
+    SUMMARY:Summary
+    UID:...
+    END:VJOURNAL
+    <BLANKLINE>
 
-(the serialized value has been split over several lines for clarity: it
-is a single string, shown on a single line, in the original interpreter
-output).
+(``serialize()`` returns a single string, with ``CRLF`` line endings;
+it's printed here to show its lines, and ``...`` stands for the parts
+generated when it's run).
 
 Note that ``vobject`` has added the mandatory ``UID`` and ``DTSTAMP``
 components during serialization.
@@ -298,19 +314,16 @@ or you can import some or all bindings directly.
 .. code-block:: python
     :linenos:
 
-    import vobject
-
-    card = vobject.vCard()
-
+    >>> import vobject
+    >>> card = vobject.vCard()
 
 Or
 
 .. code-block:: python
     :linenos:
 
-    from vobject import *
-
-    card = vCard()
+    >>> from vobject import *
+    >>> card = vCard()
 
 
 All the example code in this document will use the first form, which is
@@ -567,9 +580,15 @@ To parse one top level component from an existing *iCalendar* or
 .. code-block:: python
     :linenos:
 
+    >>> icalstream = (
+    ...     "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Example Calendar//EN\r\n"
+    ...     "BEGIN:VEVENT\r\nUID:event-1@example.com\r\nDTSTAMP:20060206T001102Z\r\n"
+    ...     "DTSTART:20060216T000000Z\r\nSUMMARY:Bastille Day Party\r\n"
+    ...     "END:VEVENT\r\nEND:VCALENDAR\r\n"
+    ... )
     >>> parsedCal = vobject.readOne(icalstream)
-    >>> parsedCal.vevent.dtstart.value
-    datetime.datetime(2006, 2, 16, 0, 0, tzinfo=tzutc())
+    >>> print(parsedCal.vevent.dtstart.value)
+    2006-02-16 00:00:00+00:00
 
 Similarly, ``readComponents()`` is a generator yielding one top level
 component at a time from a stream or string.
@@ -577,8 +596,8 @@ component at a time from a stream or string.
 .. code-block:: python
     :linenos:
 
-    >>> vobject.readComponents(icalstream).next().vevent.dtstart.value
-    datetime.datetime(2006, 2, 16, 0, 0, tzinfo=tzutc())
+    >>> print(next(vobject.readComponents(icalstream)).vevent.dtstart.value)
+    2006-02-16 00:00:00+00:00
 
 Parsing vCards is very similar.
 
@@ -595,21 +614,24 @@ Parsing vCards is very similar.
     ... N:Harris;Jeffrey;;;
     ... END:VCARD
     ... """
-    >>> v = vobject.readOne( s )
+    >>> v = vobject.readOne(s)
     >>> v.prettyPrint()
      VCARD
-        ORG: Open Source Applications Foundation
         VERSION: 3.0
         EMAIL: jeffrey@osafoundation.org
         params for  EMAIL:
-           TYPE [u'INTERNET']
+          TYPE=INTERNET
+        EMAIL: jeffery@example.org
+        params for  EMAIL:
+          TYPE=INTERNET
+        ORG: ['Open Source Applications Foundation']
         FN: Jeffrey Harris
         N:  Jeffrey  Harris
     >>> v.n.value.family
-    u'Harris'
+    'Harris'
     >>> v.email_list
-    [<EMAIL{'TYPE': ['INTERNET']}jeffrey@osafoundation.org>,
-     <EMAIL{'TYPE': ['INTERNET']}jeffery@example.org>]
+    [<EMAIL{'TYPE': ['INTERNET']}[]jeffrey@osafoundation.org>,
+     <EMAIL{'TYPE': ['INTERNET']}[]jeffery@example.org>]
 
 Just like with the *iCalendar* example above, ``readComponents()`` will
 yield a generator from a stream or string containing multiple *vCard*
@@ -618,7 +640,7 @@ objects.
 .. code-block:: python
     :linenos:
 
-    >>> vobject.readComponents(vCardStream).next().email.value
+    >>> next(vobject.readComponents(s)).email.value
     'jeffrey@osafoundation.org'
 
 
@@ -709,7 +731,7 @@ regular attribute names with _param appended:
         VEVENT
            SUMMARY: This is a note
            params for  SUMMARY:
-              X-RANDOM ['Random parameter']
+             X-RANDOM=Random parameter
 
 There are a few things to note about this example
 
@@ -727,7 +749,7 @@ use &lt;paramname&gt;_paramlist:
     ['Random parameter']
     >>> cal.vevent.summary.x_random_paramlist.append('Other param')
     >>> cal.vevent.summary
-    <SUMMARY{'X-RANDOM': ['Random parameter', 'Other param']}This is a note>
+    <SUMMARY{'X-RANDOM': ['Random parameter', 'Other param']}[]This is a note>
 
 Similar to parameters, If you want to access more than just the first
 child of a Component, you can access the full list of children of a
@@ -738,7 +760,7 @@ given name by appending `_list` to the attribute name:
 
     >>> cal.add('vevent').add('summary').value = "Second VEVENT"
     >>> for ev in cal.vevent_list:
-    ...     print ev.summary.value
+    ...     print(ev.summary.value)
     This is a note
     Second VEVENT
 
@@ -765,11 +787,11 @@ VObject understands Python's datetime module and tzinfo classes.
     >>> start = cal.vevent.add('dtstart')
     >>> start.value = datetime.datetime(2006, 2, 16, tzinfo = utc)
     >>> first_ev.prettyPrint()
-         VEVENT
-            DTSTART: 2006-02-16 00:00:00+00:00
-            SUMMARY: This is a note
-            params for  SUMMARY:
-               X-RANDOM ['Random parameter', 'Other param']
+     VEVENT
+        SUMMARY: This is a note
+        params for  SUMMARY:
+          X-RANDOM=Random parameter,Other param
+        DTSTART: 2006-02-16 00:00:00+00:00
 
 Components and ContentLines have serialize methods:
 
@@ -778,19 +800,22 @@ Components and ContentLines have serialize methods:
 
     >>> cal.vevent.add('uid').value = 'Sample UID'
     >>> icalstream = cal.serialize()
-    >>> print icalstream
+    >>> print(icalstream)
     BEGIN:VCALENDAR
     VERSION:2.0
-    PRODID:-//PYVOBJECT//NONSGML Version 1//EN
+    PRODID:-//PYVOBJECT//NONSGML Version ...//EN
     BEGIN:VEVENT
     UID:Sample UID
     DTSTART:20060216T000000Z
+    DTSTAMP:...
     SUMMARY;X-RANDOM=Random parameter,Other param:This is a note
     END:VEVENT
     END:VCALENDAR
+    <BLANKLINE>
 
-Observe that serializing adds missing required lines like version and
-prodid.  A random UID would be generated, too, if one didn't exist.
+Observe that serializing adds missing required lines like version,
+prodid and dtstamp.  A random UID would be generated, too, if one didn't
+exist.
 
 If dtstart's tzinfo had been something other than UTC, an appropriate
 vtimezone would be created for it.
@@ -798,34 +823,35 @@ vtimezone would be created for it.
 vCard
 -----
 
-Making vCards proceeds in much the same way. Note that the 'N' and 'FN'
-attributes are required.
+Making vCards proceeds in much the same way.  Note that the ``FN``
+property is required, and in vCard 3.0 (the default) so is ``N``: if a
+card has no ``N``, serializing adds an empty one.
 
 .. code-block:: python
     :linenos:
 
     >>> j = vobject.vCard()
     >>> j.add('n')
-     <N{}    >
+    <N{}[]    >
     >>> j.n.value = vobject.vcard.Name( family='Harris', given='Jeffrey' )
     >>> j.add('fn')
-     <FN{}>
+    <FN{}[]>
     >>> j.fn.value ='Jeffrey Harris'
     >>> j.add('email')
-     <EMAIL{}>
+    <EMAIL{}[]>
     >>> j.email.value = 'jeffrey@osafoundation.org'
     >>> j.email.type_param = 'INTERNET'
     >>> j.add('org')
-     <ORG{}>
+    <ORG{}[]['']>
     >>> j.org.value = ['Open Source Applications Foundation']
     >>> j.prettyPrint()
      VCARD
-        ORG: ['Open Source Applications Foundation']
+        N:  Jeffrey  Harris
+        FN: Jeffrey Harris
         EMAIL: jeffrey@osafoundation.org
         params for  EMAIL:
-           TYPE ['INTERNET']
-        FN: Jeffrey Harris
-        N:  Jeffrey  Harris
+          TYPE=INTERNET
+        ORG: ['Open Source Applications Foundation']
 
 serializing will add any required computable attributes (like 'VERSION')
 
@@ -836,13 +862,13 @@ serializing will add any required computable attributes (like 'VERSION')
     'BEGIN:VCARD\r\nVERSION:3.0\r\nEMAIL;TYPE=INTERNET:jeffrey@osafoundation.org\r\nFN:Jeffrey Harris\r\nN:Harris;Jeffrey;;;\r\nORG:Open Source Applications Foundation\r\nEND:VCARD\r\n'
     >>> j.prettyPrint()
      VCARD
-        ORG: Open Source Applications Foundation
-        VERSION: 3.0
+        N:  Jeffrey  Harris
+        FN: Jeffrey Harris
         EMAIL: jeffrey@osafoundation.org
         params for  EMAIL:
-           TYPE ['INTERNET']
-        FN: Jeffrey Harris
-        N:  Jeffrey  Harris
+          TYPE=INTERNET
+        ORG: ['Open Source Applications Foundation']
+        VERSION: 3.0
 
 
 
