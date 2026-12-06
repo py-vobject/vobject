@@ -479,15 +479,12 @@ class RecurringComponent(Component):
                     addfunc(datetime.datetime.combine(dt, dtstart.timetz()))
                 else:
                     addfunc(datetime.datetime(dt.year, dt.month, dt.day))
-        elif type(line.value[0] is type(tuple())):
+        elif type(line.value[0]) is tuple:
             # PERIOD can be (datetime,datetime) or (datetime,duration)
-            period = line.value[0]
-            if type(period[1]) is datetime.datetime:
-                addfunc(period[0])
-            elif type(period[1]) is datetime.timedelta:
-                addfunc(period[0])
-            else:
-                raise TypeError("Failed to convert PERIOD value")
+            for start, end in line.value:
+                if not isinstance(end, (datetime.datetime, datetime.timedelta)):
+                    raise TypeError("Failed to convert PERIOD value")
+                addfunc(start)
         else:
             raise TypeError("Failed to convert RDATE value")
 
