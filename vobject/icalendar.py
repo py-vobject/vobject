@@ -1852,16 +1852,17 @@ def dateTimeToString(dateTime, convertToUTC=False):
 
 
 def deltaToOffset(delta):
-    absDelta = abs(delta)
-    hours = int(absDelta.seconds / 3600)
-    hoursString = numToDigits(hours, 2)
-    minutes = int(absDelta.seconds / 60) % 60
-    minutesString = numToDigits(minutes, 2)
-    if absDelta == delta:
-        signString = "+"
-    else:
-        signString = "-"
-    return signString + hoursString + minutesString
+    """Format an RFC 5545 UTC-OFFSET, including seconds when present."""
+    magnitude = abs(delta)
+    if magnitude.days or magnitude.microseconds:
+        raise ValueError("UTC-OFFSET requires a whole-second offset of less than 24 hours")
+    hours, remainder = divmod(magnitude.seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    sign = "-" if delta < ZERO_DELTA else "+"
+    offset = "%s%02d%02d" % (sign, hours, minutes)
+    if seconds:
+        offset += "%02d" % seconds
+    return offset
 
 
 def periodToString(period, convertToUTC=False):

@@ -1172,6 +1172,14 @@ class TestIcalendar(unittest.TestCase):
         delta = datetime.timedelta(hours=9, minutes=30)
         self.assertEqual(icalendar.deltaToOffset(delta), "+0930")
 
+    def test_delta_to_offset_seconds(self):
+        """UTC offsets with seconds keep them, and impossible ones raise (#223)."""
+        cases = [(1234, "+002034"), (-2670, "-004430"), (-1, "-000001"), (3600, "+0100"), (0, "+0000")]
+        for seconds, expected in cases:
+            self.assertEqual(icalendar.deltaToOffset(datetime.timedelta(seconds=seconds)), expected)
+        for bad in (datetime.timedelta(days=1), datetime.timedelta(microseconds=-1)):
+            self.assertRaises(ValueError, icalendar.deltaToOffset, bad)
+
     def test_vtimezone_creation(self):
         """
         Test timezones
