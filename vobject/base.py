@@ -3,6 +3,7 @@
 # pylint: disable=too-many-lines
 
 import codecs
+import contextlib
 import copy
 import io
 import logging
@@ -833,15 +834,13 @@ class Component(VBase):
             self.setBehavior(v)
 
     def transformChildrenToNative(self):
-        """
-        Recursively replace children with their native representation.
-
-        Sort to get dependency order right, like vtimezone before vevent.
-        """
-        for childArray in (self.contents[k] for k in self.sortChildKeys()):
-            for child in childArray:
-                child = child.transformToNative()
-                child.transformChildrenToNative()
+        """Recursively replace children with their native representation, sorted for dependency order."""
+        ctx = getattr(self.behavior, "transformContext", None)
+        with ctx(self) if ctx is not None else contextlib.nullcontext():
+            for childArray in (self.contents[k] for k in self.sortChildKeys()):
+                for child in childArray:
+                    child = child.transformToNative()
+                    child.transformChildrenToNative()
 
     def transformChildrenFromNative(self, clearBehavior=True):
         """
@@ -925,11 +924,11 @@ P_PARAM = rf"""
 )*
 """
 
-# get a parameter, saving groups for name and value (value still needs parsing)
+# get a parameter, saving groups for name, '=' presence, and value (value still needs parsing)
 P_PARAMS_GROUPED = rf"""
 ; ( {P_NAME} )
 
-(?: =
+(?: ( = )
     (
         (?:   (?: {P_PARAM_VALUE} ) )?   # 0 or more parameter values, multiple
         (?: , (?: {P_PARAM_VALUE} ) )*   # parameters are comma separated
@@ -958,14 +957,16 @@ def parseParams(string):
     """
     all_ = params_re.findall(string)
     allParameters = []
-    for tup in all_:
-        paramList = [tup[0]]  # tup looks like (name, valuesString)
-        for pair in param_values_re.findall(tup[1]):
+    for name, has_eq, values_str in all_:
+        paramList = [name]
+        for pair in param_values_re.findall(values_str):
             # pair looks like ('', value) or (value, '')
             if pair[0] != "":
                 paramList.append(pair[0])
             else:
                 paramList.append(pair[1])
+        if has_eq and len(paramList) == 1:
+            paramList.append("")
         allParameters.append(paramList)
     return allParameters
 

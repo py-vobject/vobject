@@ -306,6 +306,9 @@ class EncodingRules:
             upper = str(value).upper()
             if upper in self.allowed:
                 continue
+            if not upper.strip():
+                yield ("encoding-empty", f"{line.name} has an empty ENCODING; leave it out ({self.spec})", True)
+                continue
             if upper not in TRANSFER_ENCODINGS:
                 yield ("encoding-unknown", f"{line.name} has an unknown ENCODING={value} ({self.spec})", False)
                 continue
@@ -331,12 +334,13 @@ class EncodingRules:
         instead of its own, or None if it needs no change.
 
         ``encoding_values`` is the new ``ENCODING`` list (None to leave the
-        parameter out); unknown values and conflicting encodings are left
-        alone.
+        parameter out); empty values are dropped, and unknown values and
+        conflicting encodings are left alone.
         """
         if len(encodingsNamed(line)) > 1:
             return None
-        values = list(line.params.get("ENCODING", []))
+        # An empty ENCODING ("ENCODING=") means none: drop it.
+        values = [v for v in line.params.get("ENCODING", []) if str(v).strip()]
         singles = list(line.singletonparams)
 
         def kind(name):

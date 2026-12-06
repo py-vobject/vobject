@@ -106,6 +106,8 @@ vobject 1.0.0 (unreleased)
   now excludes the occurrence on that day, and a DATE-valued RDATE
   adds one at DTSTART's time of day (it used to add midnight or raise
   `TypeError` when DTSTART had a timezone) (#68).
+* `getrruleset()` no longer raises `TypeError` when only one of DTSTART and
+  a DATE-TIME EXDATE or RDATE has a time zone; they're matched as UNTIL is.
 * vCard 4.0 cards (`VERSION:4.0`) get their own `VCard4_0` behavior, so
   `card.behavior` is `VCard4_0` rather than `VCard3_0`.  For now it
   behaves like 3.0, except:
@@ -275,9 +277,30 @@ vobject 1.0.0 (unreleased)
   `allowQP=True` is now linear rather than quadratic in the number of
   folded lines (#158).  Input whose first line is only whitespace no
   longer raises `IndexError`.
+* An empty-valued parameter (like 'CN=;') is now preserved, rather
+  than being converted to a 2.1-style singleton param.  Special
+  handling for TZID is removed, and an empty ENCODING is treated as no
+  encoding (an left out by a conforming serialization) (#225)
+* iCalendar time zones (#154, #155):
+  * A TZID with no matching VTIMEZONE is looked up with the standard
+    library's `zoneinfo` instead of pytz, so such values get `ZoneInfo`
+    time zones rather than pytz ones, and recurrences expand correctly
+    across DST changes (they kept the first occurrence's UTC offset).
+    The lookup ignores case (`america/chicago` works).
+  * That lookup is no longer registered for the whole process, and each
+    calendar's VTIMEZONEs apply to that calendar only.  Before, reading
+    one event with a bare TZID, or one calendar's VTIMEZONE, changed how
+    later calendars with the same TZID were read, ignoring their own
+    VTIMEZONEs, until the process restarted (Kozea/Radicale#2413).
+  * VTIMEZONEs generated from `zoneinfo` and dateutil time zones put DST
+    transitions at the right hour, and a rule that has stopped is given
+    its real last transition as its UNTIL.
+  * vobject now depends on `tzdata`, so `zoneinfo` has the time zone
+    database on systems without one (Windows, minimal containers).
 * Long values are folded a physical line at a time instead of one
   character at a time, so serializing a 10 MB base64 attachment takes
   about 0.1 s instead of 3 s (#114).  The output is unchanged.
+
 
 vobject 0.9.10 released
 --

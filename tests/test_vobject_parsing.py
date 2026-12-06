@@ -408,3 +408,26 @@ def test_quoted_printable_written_and_read_back_by_default():
     text = card.serialize()
     assert "QUOTED-PRINTABLE" in text and "=\r\n" in text
     assert vobject.readOne(text).note.value == "Café\n" + "long text " * 20
+
+
+def test_empty_param_value_preserved_not_singleton():
+    """Explicit empty parameter value (e.g. CN=) stays in params and serializes with '='."""
+    assert vobject.base.parseParams(";CN=;PARTSTAT=NEEDS-ACTION") == [["CN", ""], ["PARTSTAT", "NEEDS-ACTION"]]
+    assert vobject.base.parseParams(";WORK;CN=") == [["WORK"], ["CN", ""]]
+
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:empty-cn-test\r\n"
+        "ATTENDEE;CN=;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:user@example.com\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    cal = vobject.readOne(ics)
+    att = cal.vevent.attendee
+    assert att.singletonparams == []
+    assert att.params["CN"] == [""]
+    serialized = cal.serialize()
+    assert ";CN;" not in serialized
+    assert "ATTENDEE;CN=;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:user@example.com" in serialized
