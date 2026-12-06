@@ -1,7 +1,6 @@
 # pylint: disable=c0302
 """Definitions and behavior for iCalendar, also known as vCalendar 2.0"""
 
-import base64
 import contextlib
 import contextvars
 import copy
@@ -32,7 +31,7 @@ except ImportError:
 
     pytz = Pytz  # keeps quantifiedcode happy
 
-from . import behavior
+from . import behavior, encodings
 from .base import (
     Component,
     ContentLine,
@@ -43,6 +42,7 @@ from .base import (
     backslashEscape,
     foldOneLine,
     get_product_id,
+    isTextValue,
     logger,
     registerBehavior,
 )
@@ -450,13 +450,28 @@ class RecurringComponent(Component):
 
         self.isNative = True
 
-    def get_rruleset_rdate_exdate(self, line, addfunc):
+    def get_rruleset_rdate_exdate(self, line, addfunc, dtstart=None):
         """Add RDATE and EXDATE properties to the rruleset."""
         if type(line.value[0]) is datetime.datetime:
             list(map(addfunc, line.value))
         elif type(line.value[0]) is datetime.date:
             for dt in line.value:
-                addfunc(datetime.datetime(dt.year, dt.month, dt.day))
+                if isinstance(dtstart, datetime.datetime):
+                    # A DATE value is given DTSTART's time of day and time
+                    # zone, so it can be compared with the (time zone aware)
+                    # occurrences: an EXDATE only takes effect if it equals
+                    # one, and an RDATE must sort with them.
+                    #
+                    # This is a deliberate, narrow choice: only the
+                    # occurrence at DTSTART's time of day is excluded, so
+                    # with FREQ=DAILY;BYHOUR=9,17 and DTSTART at 09:00,
+                    # EXDATE;VALUE=DATE:20260102 removes 09:00 but keeps
+                    # 17:00.  Likewise an RDATE;VALUE=DATE adds a single
+                    # occurrence at DTSTART's time of day.  RFC 5545 does
+                    # not say how a DATE applies to DATE-TIME occurrences.
+                    addfunc(datetime.datetime.combine(dt, dtstart.timetz()))
+                else:
+                    addfunc(datetime.datetime(dt.year, dt.month, dt.day))
         elif type(line.value[0] is type(tuple())):
             # PERIOD can be (datetime,datetime) or (datetime,duration)
             period = line.value[0]
@@ -508,7 +523,7 @@ class RecurringComponent(Component):
                         return None
 
                 if name in DATENAMES:
-                    self.get_rruleset_rdate_exdate(line, addfunc)
+                    self.get_rruleset_rdate_exdate(line, addfunc, dtstart)
                 elif name in RULENAMES:
                     # a Ruby iCalendar library escapes semi-colons in rrules,
                     # so also remove any backslashes
@@ -571,7 +586,6 @@ class RecurringComponent(Component):
                     # add the rrule or exrule to the rruleset
                     addfunc(rule)
 
-                added = False
                 if name in ["rrule", "rdate"] and addRDate:
                     # rlist = rruleset._rrule if name == 'rrule' else rruleset._rdate
                     try:
@@ -587,21 +601,14 @@ class RecurringComponent(Component):
                         if name == "rrule":
                             if rruleset._rrule[-1][0] != adddtstart:
                                 rruleset.rdate(adddtstart)
-                                added = True
                                 if rruleset._rrule[-1]._count is not None:
                                     rruleset._rrule[-1]._count -= 1
-                            else:
-                                added = False
                         elif name == "rdate":
                             if rruleset._rdate[0] != adddtstart:
                                 rruleset.rdate(adddtstart)
-                                added = True
-                            else:
-                                added = False
                     except IndexError:
                         # it's conceivable that an rrule has 0 datetimes
-                        added = False
-                print("unused variables", added)  # TODO: remove if not required
+                        pass
         return rruleset
 
     def setrruleset(self, rruleset):
@@ -744,11 +751,10 @@ class TextBehavior(behavior.Behavior):
         Remove backslash escaping from line.value.
         """
         if line.encoded:
-            encoding = getattr(line, "encoding_param", None)
-            if encoding and encoding.upper() == cls.base64string:
-                line.value = base64.b64decode(line.value)
-            else:
-                line.value = stringToTextValues(line.value)[0]
+            if encodings.transferEncoding(line) == encodings.BASE64:
+                line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
+            elif isTextValue(line):
+                line.value = stringToTextValues(line.value, listSeparator=None)[0]
             line.encoded = False
 
     @classmethod
@@ -757,10 +763,10 @@ class TextBehavior(behavior.Behavior):
         Backslash escape line.value.
         """
         if not line.encoded:
-            encoding = getattr(line, "encoding_param", None)
-            if encoding and encoding.upper() == cls.base64string:
-                line.value = base64.b64encode(line.value.encode("utf-8")).decode("utf-8").replace("\n", "")
-            else:
+            if encodings.transferEncoding(line) == encodings.BASE64:
+                value = line.value if isinstance(line.value, bytes) else line.value.encode("utf-8")
+                line.value = encodings.encodeTransfer(value, encodings.BASE64)
+            elif isTextValue(line):
                 line.value = backslashEscape(line.value)
             line.encoded = True
 
@@ -768,6 +774,7 @@ class TextBehavior(behavior.Behavior):
 class VCalendarComponentBehavior(behavior.Behavior):
     defaultBehavior = TextBehavior
     isComponent = True
+    paramCaretEscaping = True  # RFC 6868 updates RFC 5545
 
 
 class RecurringBehavior(VCalendarComponentBehavior):
@@ -1255,21 +1262,25 @@ class VCalendar2_0(VCalendarComponentBehavior):
 
         Default is to call base.defaultSerialize.
 
+        The add_implicit and conform keywords (see base.VBase.serialize)
+        arrive in kwargs; with add_implicit=False, PRODID, VERSION,
+        VTIMEZONEs and the components' UID and DTSTAMP aren't added.
         """
         with cls.transformContext(obj):
             return cls._serialize(obj, buf, lineLength, validate=validate, *args, **kwargs)
 
     @classmethod
     def _serialize(cls, obj, buf, lineLength, validate=True, *args, **kwargs):
-
-        cls.generateImplicitParameters(obj)
+        add_implicit = kwargs.pop("add_implicit", True)
+        conform = kwargs.pop("conform", True)
+        if add_implicit:
+            cls.generateImplicitParameters(obj)
         if validate:
             cls.validate(obj, raiseException=True)
         if obj.isNative:
-            transformed = obj.transformFromNative()
+            obj.transformFromNative()
             undoTransform = True
         else:
-            transformed = obj
             undoTransform = False
 
         outbuf = buf or io.StringIO()
@@ -1309,13 +1320,12 @@ class VCalendar2_0(VCalendarComponentBehavior):
 
         for child in children:
             # validate is recursive, we only need to validate once
-            child.serialize(outbuf, lineLength, validate=False)
+            child.serialize(outbuf, lineLength, validate=False, add_implicit=add_implicit, conform=conform)
         if obj.useBegin:
             foldOneLine(outbuf, f"{groupString}END:{obj.name}", lineLength)
         out = buf or outbuf.getvalue()
         if undoTransform:
             obj.transformToNative()
-        print("unused variables", transformed)  # TODO: remove if not required
         return out
 
 

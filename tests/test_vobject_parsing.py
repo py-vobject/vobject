@@ -1,5 +1,6 @@
 import datetime
 import io
+import time
 
 import pytest
 
@@ -274,3 +275,159 @@ def test_parsing_error_line_number():
 
     # Check line number of parsing error.
     assert e.value.lineNumber == 3
+
+
+def test_parsing_quopri_marker_split_by_folding():
+    """
+    A QUOTED-PRINTABLE marker split across vObject-folded lines is still
+    recognised, so the following soft line break is joined.
+    """
+    raw = "PROP;ENCODING=QUOTED-PRIN\r\n TABLE:start =\r\nend\r\nPROP2:x\r\n"
+
+    lines = list(vobject.base.getLogicalLines(io.StringIO(raw), allowQP=True))
+    assert [line for line, _ in lines] == ["PROP;ENCODING=QUOTED-PRINTABLE:start end", "PROP2:x"]
+
+
+def test_parsing_quopri_many_folded_lines_is_linear():
+    """
+    Joining N quoted-printable soft line breaks takes time linear in N.
+
+    It used to copy and lower-case the whole accumulated value for every
+    physical line, which took about 5 s for 100,000 folded lines (and four
+    times as long for each doubling); it now takes well under 0.1 s.
+    """
+    count = 100_000
+    raw = "NOTE;ENCODING=QUOTED-PRINTABLE:a=\r\n" + "b=\r\n" * count + "c\r\n"
+
+    start = time.perf_counter()
+    lines = list(vobject.base.getLogicalLines(io.StringIO(raw), allowQP=True))
+    elapsed = time.perf_counter() - start
+
+    assert lines == [("NOTE;ENCODING=QUOTED-PRINTABLE:a" + "b" * count + "c", 1)]
+    assert elapsed < 2.0
+
+
+def test_parsing_quopri_whitespace_only_first_line():
+    """
+    Input whose first line is only whitespace doesn't raise IndexError.
+    The whitespace is kept as a line, as the default reader always has.
+    """
+    for allow_qp in (True, False):
+        assert list(vobject.base.getLogicalLines(io.StringIO(" "), allowQP=allow_qp)) == [(" ", 1)]
+
+
+def _logical(raw, **kwargs):
+    return [line for line, _ in vobject.base.getLogicalLines(io.StringIO(raw), **kwargs)]
+
+
+def test_quoted_printable_soft_breaks_by_default():
+    """
+    A vCard 2.1 quoted-printable value continued with soft line breaks is
+    read by the default readOne(), without allowQP=True (#70).
+    """
+    card = vobject.readOne(
+        "BEGIN:VCARD\r\nVERSION:2.1\r\nFN:x\r\nN:x;;;;\r\n"
+        "NOTE;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:line one=0D=0A=\r\n"
+        "line two, Caf=C3=A9=\r\n"
+        " and more\r\n"
+        "END:VCARD\r\n"
+    )
+    assert card.note.value == "line one\r\nline two, Café and more"
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "NOTE;ENCODING=QUOTED-PRINTABLE:",
+        "NOTE;encoding=quoted-printable:",
+        "NOTE;QUOTED-PRINTABLE:",
+        "NOTE;quoted-printable:",
+        "NOTE;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:",
+        "NOTE;ENCODING=QUOTED-PRINTABLE;CHARSET=UTF-8:",
+        "NOTE;ENCODING=8BIT,QUOTED-PRINTABLE:",
+        'NOTE;ENCODING="QUOTED-PRINTABLE":',
+        'X-T;X-L="a:b;c";QUOTED-PRINTABLE:',
+        "item1.NOTE;QUOTED-PRINTABLE:",
+    ],
+)
+def test_quoted_printable_header_forms(header):
+    assert _logical(header + "a=\r\nb\r\nNEXT:x\r\n") == [header + "ab", "NEXT:x"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "NOTE:mentions quoted-printable=",
+        "X-FOO;X-P=quoted-printable:a=",
+        "X-FOO;X-QUOTED-PRINTABLE=1:a=",
+        "NOTE;ENCODING=BASE64:aGk=",
+        "quoted-printable=",
+    ],
+)
+def test_soft_break_only_when_header_declares_quoted_printable(line):
+    """A trailing "=" only joins the next line when the header declares QP."""
+    assert _logical(line + "\r\nNEXT:x\r\n") == [line, "NEXT:x"]
+
+
+@pytest.mark.parametrize("trailing", [" ", "\t", "  \t "])
+def test_soft_break_with_trailing_whitespace(trailing):
+    """RFC 2045: whitespace added after a soft break's "=" is ignored."""
+    assert _logical(f"NOTE;QUOTED-PRINTABLE:a={trailing}\r\nb\r\n") == ["NOTE;QUOTED-PRINTABLE:ab"]
+
+
+def test_space_after_soft_break_is_data():
+    """After a soft break, a leading space belongs to the value."""
+    assert _logical("NOTE;QUOTED-PRINTABLE:a=\r\n b\r\n") == ["NOTE;QUOTED-PRINTABLE:a b"]
+
+
+@pytest.mark.parametrize("allow_qp", [True, False])
+def test_allow_qp_ignored(allow_qp):
+    raw = "NOTE;QUOTED-PRINTABLE:a=\r\nb\r\nX:1\r\n fold\r\n"
+    assert _logical(raw, allowQP=allow_qp) == ["NOTE;QUOTED-PRINTABLE:ab", "X:1fold"]
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("A:1\r\nB:2\r\n\r\nC:3\r\n", [("A:1", 1), ("B:2", 2), ("C:3", 4)]),
+        ("A:1\rB:2\r C\rD:4\n", [("A:1", 1), ("B:2C", 2), ("D:4", 4)]),
+        ("A:1\nB:2\n\n\nC:3", [("A:1", 1), ("B:2", 2), ("C:3", 5)]),
+    ],
+)
+def test_line_ends_and_numbers(raw, expected):
+    """CRLF, CR and LF line ends; line numbers count blank lines."""
+    assert list(vobject.base.getLogicalLines(io.StringIO(raw))) == expected
+
+
+def test_quoted_printable_written_and_read_back_by_default():
+    """vobject's own QP output, with soft breaks, reads back with readOne()."""
+    card = vobject.vCard(version="2.1")
+    card.add("fn").value = "x"
+    card.add("n").value = vobject.vcard.Name(family="x")
+    card.add("note").value = "Café\n" + "long text " * 20
+    text = card.serialize()
+    assert "QUOTED-PRINTABLE" in text and "=\r\n" in text
+    assert vobject.readOne(text).note.value == "Café\n" + "long text " * 20
+
+
+def test_empty_param_value_preserved_not_singleton():
+    """Explicit empty parameter value (e.g. CN=) stays in params and serializes with '='."""
+    assert vobject.base.parseParams(";CN=;PARTSTAT=NEEDS-ACTION") == [["CN", ""], ["PARTSTAT", "NEEDS-ACTION"]]
+    assert vobject.base.parseParams(";WORK;CN=") == [["WORK"], ["CN", ""]]
+
+    ics = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:empty-cn-test\r\n"
+        "ATTENDEE;CN=;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:user@example.com\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    cal = vobject.readOne(ics)
+    att = cal.vevent.attendee
+    assert att.singletonparams == []
+    assert att.params["CN"] == [""]
+    serialized = cal.serialize()
+    assert ";CN;" not in serialized
+    assert "ATTENDEE;CN=;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:user@example.com" in serialized

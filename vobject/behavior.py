@@ -52,6 +52,9 @@ class Behavior:
     defaultBehavior = None
     hasNative = False
     isComponent = False
+    # True where parameter values use RFC 6868's ^-escapes (^n, ^^, ^'):
+    # iCalendar 2.0 and vCard 4.0.
+    paramCaretEscaping = False
     allowGroup = False
     forceUTC = False
     sortFirst = []
@@ -80,12 +83,12 @@ class Behavior:
         if isinstance(obj, base.ContentLine):
             return cls.lineValidate(obj, raiseException, complainUnrecognized)
         elif isinstance(obj, base.Component):
-            count = {}
+            keys = {}
             for child in obj.getChildren():
                 if not child.validate(raiseException, complainUnrecognized):
                     return False
-                name = child.name.upper()
-                count[name] = count.get(name, 0) + 1
+                keys.setdefault(child.name.upper(), set()).add(cls.cardinalityKey(child))
+            count = {name: len(found) for name, found in keys.items()}
             for key, val in cls.knownChildren.items():
                 if count.get(key, 0) < val[0]:
                     if raiseException:
@@ -98,6 +101,37 @@ class Behavior:
             return True
         else:
             raise base.VObjectError(f"{obj} is not a Component or Contentline")
+
+    @classmethod
+    def cardinalityKey(cls, child):
+        """
+        Return what makes child a separate property when counting children
+        against knownChildren's limits: by default, every instance is.
+        (vCard 4.0 counts instances sharing an ALTID as one.)
+        """
+        return id(child)
+
+    @classmethod
+    def after_read(cls, obj):
+        """
+        Adjust obj, a component readComponents() has just read and given
+        this behavior, before it's validated or transformed.  The default
+        does nothing.
+        """
+
+    @classmethod
+    def conform(cls, obj, transfer_encoding="8bit", output="str", charset=None):
+        """
+        Make obj conform to this behavior's spec before serializing it with
+        ``conform=True``.  transfer_encoding is serialize()'s ("8bit" or
+        "qp"); output is "str" or "bytes", and charset the object charset
+        for bytes output (None for UTF-8).
+
+        Change what doesn't conform but has a valid equivalent, such as a
+        parameter spelling, and return a function that undoes the changes,
+        so serializing doesn't change obj.  The default changes nothing.
+        """
+        return lambda: None
 
     @classmethod
     def lineValidate(cls, line, raiseException, complainUnrecognized):
@@ -133,6 +167,16 @@ class Behavior:
         raise base.NativeError("No transformFromNative defined")
 
     @classmethod
+    def writeNativeValues(cls, obj):
+        """
+        Before writing obj, replace any Python-native values its version
+        writes as text (e.g. a vCard BDAY given as a datetime.date), and
+        return a function that puts them back, or None if nothing changed.
+        Runs whatever conform= says: a native value can't be written as it is.
+        """
+        return None
+
+    @classmethod
     def generateImplicitParameters(cls, obj):
         """Generate any required information that don't yet exist."""
 
@@ -146,9 +190,14 @@ class Behavior:
 
         Default is to call base.defaultSerialize.
 
+        The add_implicit and conform keywords (see base.VBase.serialize)
+        arrive in kwargs; with add_implicit=False, implicit parameters
+        aren't generated.
         """
-
-        cls.generateImplicitParameters(obj)
+        add_implicit = kwargs.pop("add_implicit", True)
+        conform = kwargs.pop("conform", True)
+        if add_implicit:
+            cls.generateImplicitParameters(obj)
         if validate:
             cls.validate(obj, raiseException=True)
 
@@ -159,7 +208,7 @@ class Behavior:
             transformed = obj
             undoTransform = False
 
-        out = base.defaultSerialize(transformed, buf, lineLength)
+        out = base.defaultSerialize(transformed, buf, lineLength, add_implicit=add_implicit, conform=conform)
         if undoTransform:
             obj.transformToNative()
         return out
