@@ -7,12 +7,11 @@ import copy
 import datetime
 import io
 import logging
-import random  # for generating a UID
 import re
-import socket
 import string
 import zoneinfo
 from functools import lru_cache, partial
+from uuid import uuid4
 
 from dateutil import rrule, tz
 
@@ -807,17 +806,9 @@ class RecurringBehavior(VCalendarComponentBehavior):
 
     @staticmethod
     def generateImplicitParameters(obj):
-        """
-        Generate a UID and DTSTAMP if one does not exist.
-
-        This is just a dummy implementation, for now.
-        """
+        """Generate a UID and DTSTAMP if either is missing."""
         if not hasattr(obj, "uid"):
-            rand = int(random.random() * 100000)
-            now = datetime.datetime.now(utc)
-            now = dateTimeToString(now)
-            host = socket.gethostname()
-            obj.add(ContentLine("UID", [], f"{now} - {rand}@{host}"))
+            obj.add(ContentLine("UID", [], str(uuid4())))
 
         if not hasattr(obj, "dtstamp"):
             now = datetime.datetime.now(utc)
