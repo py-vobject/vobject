@@ -718,6 +718,14 @@ class Component(VBase):
 
         Sort to get dependency order right, like vtimezone before vevent.
         """
+        ctx = getattr(self.behavior, 'transformContext', None)
+        if ctx is not None:
+            with ctx(self):
+                self._transformChildrenToNative()
+        else:
+            self._transformChildrenToNative()
+
+    def _transformChildrenToNative(self):
         for childArray in (self.contents[k] for k in self.sortChildKeys()):
             for child in childArray:
                 child = child.transformToNative()

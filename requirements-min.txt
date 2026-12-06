@@ -2,3 +2,5 @@ python-dateutil==2.5.0; python_version < '3.10'
 python-dateutil==2.7.0; python_version >= '3.10'
 pytz==2019.1
 six
+backports.zoneinfo; python_version >= '3.6' and python_version < '3.9'
+tzdata; python_version >= '3.6'
