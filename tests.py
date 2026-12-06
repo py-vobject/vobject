@@ -2494,8 +2494,25 @@ class TestTzidScoping(unittest.TestCase):
         self.assertIn("TZOFFSETTO:-0400", cal2.serialize())
 
     def test_tzid_fallback_invalid_names(self):
-        for bad_tzid in (None, "", "America", "Nope/Zone", "../etc/passwd", "A" * 300):
-            self.assertIsNone(icalendar.getTzid(bad_tzid))
+        """
+        Invalid TZIDs resolve to None, each logged as unknown (captured here,
+        so the expected errors don't clutter the test output); a path is
+        never read as a time zone file.
+        """
+        bad_tzids = ("America", "Nope/Zone", "../etc/passwd", "/etc/passwd", "A" * 300)
+        handler = _ListHandler()
+        root = logging.getLogger()
+        root.addHandler(handler)
+        try:
+            self.assertIsNone(icalendar.getTzid(None))
+            self.assertIsNone(icalendar.getTzid(""))
+            for bad_tzid in bad_tzids:
+                self.assertIsNone(icalendar.getTzid(bad_tzid))
+        finally:
+            root.removeHandler(handler)
+        messages = [r.getMessage() for r in handler.records]
+        for bad_tzid in bad_tzids:
+            self.assertTrue(any(repr(bad_tzid) in m for m in messages), bad_tzid)
 
     def test_tzid_fallback_historical_and_irregular_zones(self):
         chicago_1995 = base.readOne(
