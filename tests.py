@@ -2,6 +2,7 @@
 
 from __future__ import print_function
 
+import contextlib
 import copy
 import datetime
 import io
@@ -750,11 +751,13 @@ class TestGeneralFileParsing(unittest.TestCase):
         cal = get_test_file("badline.ics")
         self.assertRaises(ParseError, base.readOne, cal)
 
-        newcal = base.readOne(cal, ignoreUnreadable=True)
+        with _captured_vobject_log(logging.ERROR) as log:
+            newcal = base.readOne(cal, ignoreUnreadable=True)
         self.assertEqual(
             str(newcal.vevent.x_bad_underscore),
             '<X-BAD-UNDERSCORE{}[]TRUE>'
         )
+        self.assertTrue(any("X-BAD/SLASH" in r.getMessage() for r in log.records))
 
     def test_parseParams(self):
         """
@@ -1037,7 +1040,7 @@ class TestVcards(unittest.TestCase):
             (u"3.0", u"Acme\\, Inc;Sales", [u"Acme, Inc", u"Sales"]),
             (u"3.0", u"Acme, Inc;Sales", [u"Acme, Inc", u"Sales"]),
             (u"2.1", u"Acme, Inc;Sales", [u"Acme, Inc", u"Sales"]),
-            (u"2.1", u"A\;B;C", [u"A;B", u"C"]),
+            (u"2.1", u"A\\;B;C", [u"A;B", u"C"]),
             (u"3.0", u"Solo", [u"Solo"]),
         ]
         for version, org, value in cases:
@@ -1861,7 +1864,7 @@ class TestValueTypes(unittest.TestCase):
 
     def test_icalendar_text_still_escaped(self):
         for value_param in (u"", u";VALUE=TEXT", u";VALUE=text"):
-            line = u"X-NOTE" + value_param + u":a\\, b\; c"
+            line = u"X-NOTE" + value_param + u":a\\, b\\; c"
             cal = base.readOne(self._calendar(line))
             self.assertEqual(cal.vevent.x_note.value, u"a, b; c")
             self.assertIn(line, self._unfolded(cal.serialize()))
@@ -2159,6 +2162,23 @@ class _ListHandler(logging.Handler):
         self.records.append(record)
 
 
+@contextlib.contextmanager
+def _captured_vobject_log(level=logging.WARNING):
+    """
+    Capture vobject.base's log records, in place of its own stream handler,
+    so expected messages are checked rather than printed.
+    """
+    handler = _ListHandler()
+    handlers, old_level = base.logger.handlers[:], base.logger.level
+    base.logger.handlers = [handler]
+    base.logger.setLevel(level)
+    try:
+        yield handler
+    finally:
+        base.logger.handlers = handlers
+        base.logger.setLevel(old_level)
+
+
 class TestVtimezoneYears(unittest.TestCase):
     """
     Generated VTIMEZONE year ranges, and UTC UNTIL in observance RRULEs.
@@ -2327,17 +2347,12 @@ class TestVtimezoneYears(unittest.TestCase):
                 raise OverflowError("date value out of range")
             return original(self, tzinfo, start, end)
 
-        handler = _ListHandler()
-        level = base.logger.level
-        base.logger.addHandler(handler)
-        base.logger.setLevel(logging.WARNING)
         icalendar.TimezoneComponent.settzinfo = settzinfo
         try:
-            serialized = base.readOne(_tzid_only_event("America/Chicago", "19950715T120000")).serialize()
+            with _captured_vobject_log() as handler:
+                serialized = base.readOne(_tzid_only_event("America/Chicago", "19950715T120000")).serialize()
         finally:
             icalendar.TimezoneComponent.settzinfo = original
-            base.logger.removeHandler(handler)
-            base.logger.setLevel(level)
         default = icalendar.TimezoneComponent(tzinfo=icalendar.getTzid("America/Chicago")).serialize()
         self.assertIn(default, serialized)
         self.assertTrue(any("America/Chicago" in r.getMessage() and "1994-2030" in r.getMessage()
