@@ -1,6 +1,7 @@
 import datetime
 import io
 import json
+from uuid import UUID
 
 import dateutil
 
@@ -230,3 +231,26 @@ def test_ical_to_hcal():
     #        </span>
     #    """
     # )
+
+
+def test_generated_event_uids_are_distinct_and_stable():
+    calendar = vobject.iCalendar()
+    for _ in range(2):
+        event = calendar.add("vevent")
+        event.add("dtstart").value = datetime.date(2026, 12, 6)
+
+    first = vobject.readOne(calendar.serialize())
+    second = vobject.readOne(calendar.serialize())
+    uids = [event.uid.value for event in first.vevent_list]
+    assert all(UUID(uid).version == 4 for uid in uids)
+    assert len(set(uids)) == 2
+    assert [event.uid.value for event in second.vevent_list] == uids
+
+
+def test_serialization_preserves_explicit_event_uid():
+    calendar = vobject.iCalendar()
+    event = calendar.add("vevent")
+    event.add("dtstart").value = datetime.date(2026, 12, 6)
+    event.add("uid").value = "existing-calendar-uid"
+
+    assert vobject.readOne(calendar.serialize()).vevent.uid.value == "existing-calendar-uid"
