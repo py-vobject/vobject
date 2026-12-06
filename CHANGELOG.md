@@ -307,6 +307,8 @@ vobject 1.0.0 (unreleased)
 * Long values are folded a physical line at a time instead of one
   character at a time, so serializing a 10 MB base64 attachment takes
   about 0.1 s instead of 3 s (#114).  The output is unchanged.
+* Generated calendar UIDs are now random UUIDs (RFC 7986 section 5.3), which
+  avoids disclosed the hostname in exported calendars (#232)
 
 
 vobject 0.9.10 released
