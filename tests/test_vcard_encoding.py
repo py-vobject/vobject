@@ -184,3 +184,18 @@ def test_content_line_serialize_takes_conform():
     """A single line has no card version, so there's nothing to conform."""
     line = vobject.readOne(_vcard("3.0", f"PHOTO;BASE64:{PHOTO}")).photo
     assert line.serialize(conform=True) == line.serialize(conform=False)
+
+
+# ------------------------------------------------------------ empty ENCODING
+
+
+@pytest.mark.parametrize("version", ["2.1", "3.0", "4.0"])
+def test_empty_encoding_is_none(version):
+    """An empty ENCODING= means no encoding: conform drops it, and the value is read as text."""
+    card = vobject.readOne(_vcard(version, "NOTE;ENCODING=:hello"))
+    assert card.note.value == "hello"
+    assert _lines(card, "NOTE") == ["NOTE:hello"]
+    assert card.note.params["ENCODING"] == [""]  # put back afterwards
+    with pytest.raises(ValidateError, match="NOTE has an empty ENCODING; leave it out"):
+        card.serialize(conform=False)
+    assert _lines(card, "NOTE", conform=False, validate=False) == ["NOTE;ENCODING=:hello"]

@@ -1074,7 +1074,7 @@ class VCard4_0(VCard3_0):
         if altid is None:
             if "ALTID" not in (p.upper() for p in child.singletonparams):
                 return id(child)
-            altid = [""]  # "ALTID=" with no value is read as a bare parameter
+            altid = [""]  # a bare ALTID (as vobject before 1.0 wrote "ALTID=") counts as empty
         return (child.name.upper(), ",".join(str(v) for v in altid))
 
     @classmethod

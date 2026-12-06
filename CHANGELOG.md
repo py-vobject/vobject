@@ -275,6 +275,11 @@ vobject 1.0.0 (unreleased)
   `allowQP=True` is now linear rather than quadratic in the number of
   folded lines (#158).  Input whose first line is only whitespace no
   longer raises `IndexError`.
+* An empty-valued parameter (like 'CN=;') is now preserved, rather
+  than being converted to a 2.1-style singleton param.  Special
+  handling for TZID is removed, and an empty ENCODING is treated as no
+  encoding (an left out by a conforming serialization) (#225)
+
 
 vobject 0.9.10 released
 --
