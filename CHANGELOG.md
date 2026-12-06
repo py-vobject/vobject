@@ -279,6 +279,22 @@ vobject 1.0.0 (unreleased)
   than being converted to a 2.1-style singleton param.  Special
   handling for TZID is removed, and an empty ENCODING is treated as no
   encoding (an left out by a conforming serialization) (#225)
+* iCalendar time zones (#154, #155):
+  * A TZID with no matching VTIMEZONE is looked up with the standard
+    library's `zoneinfo` instead of pytz, so such values get `ZoneInfo`
+    time zones rather than pytz ones, and recurrences expand correctly
+    across DST changes (they kept the first occurrence's UTC offset).
+    The lookup ignores case (`america/chicago` works).
+  * That lookup is no longer registered for the whole process, and each
+    calendar's VTIMEZONEs apply to that calendar only.  Before, reading
+    one event with a bare TZID, or one calendar's VTIMEZONE, changed how
+    later calendars with the same TZID were read, ignoring their own
+    VTIMEZONEs, until the process restarted (Kozea/Radicale#2413).
+  * VTIMEZONEs generated from `zoneinfo` and dateutil time zones put DST
+    transitions at the right hour, and a rule that has stopped is given
+    its real last transition as its UNTIL.
+  * vobject now depends on `tzdata`, so `zoneinfo` has the time zone
+    database on systems without one (Windows, minimal containers).
 
 
 vobject 0.9.10 released
