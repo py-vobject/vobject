@@ -297,6 +297,9 @@ vobject 1.0.0 (unreleased)
     its real last transition as its UNTIL.
   * vobject now depends on `tzdata`, so `zoneinfo` has the time zone
     database on systems without one (Windows, minimal containers).
+* Long values are folded a physical line at a time instead of one
+  character at a time, so serializing a 10 MB base64 attachment takes
+  about 0.1 s instead of 3 s (#114).  The output is unchanged.
 
 
 vobject 0.9.10 released

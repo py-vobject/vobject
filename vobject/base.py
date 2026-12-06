@@ -1226,28 +1226,31 @@ def foldOneLine(outbuf, input_, lineLength=75):
         write_to_outbuf(text=input_)
 
     else:
-        # Look for valid utf8 range and write that out
+        # Cut the UTF-8 octets into physical lines and write each line in
+        # one go (writing one character at a time made large values, such
+        # as base64 attachments, take seconds).  A cut never falls on a
+        # continuation octet (0b10xxxxxx), so no character is split.
+        data = to_basestring(input_)
+        length = len(data)
         start = 0
-        written = 0
-        counter = 0  # counts line size in bytes
-        decoded = to_unicode(input_)
-        length = len(to_basestring(input_))
-        while written < length:
-            s = decoded[start]  # take one char
-            size = len(to_basestring(s))  # calculate it's size in bytes
-            if counter + size > lineLength:
-                write_to_outbuf(text="\r\n ")
-                counter = 1  # one for space
-
-            if str is unicode_type:
-                outbuf.write(to_unicode(s))
-            else:
-                # fall back on py2 syntax
-                outbuf.write(s.encode("utf-8"))
-
-            written += size
-            counter += size
-            start += 1
+        counter = 0  # octets on the current physical line
+        room = lineLength
+        while length - start > room:
+            # Take as many whole characters as fit on this line.
+            cut = start + room
+            while cut > start and data[cut] & 0xC0 == 0x80:
+                cut -= 1
+            # The next character does not fit: fold before it and write it
+            # on the new line even if it is longer than the line, as the
+            # character-at-a-time folding always did.
+            end = cut + 1
+            while end < length and data[end] & 0xC0 == 0x80:
+                end += 1
+            outbuf.write(data[start:cut].decode("utf-8") + "\r\n " + data[cut:end].decode("utf-8"))
+            counter = 1 + end - cut  # one for the space
+            start = end
+            room = max(lineLength - counter, 0)
+        outbuf.write(data[start:].decode("utf-8"))
     write_to_outbuf(text="\r\n")
 
 
@@ -1286,9 +1289,20 @@ def foldBytes(outbuf, parts, lineLength=75, line=None):
             tail = encoder.encode("", final=True)
             if tail:
                 sizes[-1] += tail
-        chunks = data if sizes is None else sizes
-        for chunk in chunks:
-            chunk = bytes([chunk]) if isinstance(chunk, int) else chunk
+        if sizes is None:
+            # Write as much of the line as fits at once, not octet by octet.
+            start = 0
+            while start < len(data):
+                if counter >= lineLength:
+                    outbuf.write(b"\r\n ")
+                    counter = 1  # one for the space
+                # At least one octet, so a lineLength of 1 still advances.
+                piece = data[start : start + max(lineLength - counter, 1)]
+                outbuf.write(piece)
+                counter += len(piece)
+                start += len(piece)
+            continue
+        for chunk in sizes:
             if counter + len(chunk) > lineLength:
                 outbuf.write(b"\r\n ")
                 counter = 1  # one for the space
