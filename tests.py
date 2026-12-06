@@ -1657,6 +1657,18 @@ class TestIcalendar(unittest.TestCase):
         self.assertEqual(len(dates), 1)
         self.assertEqual(dates[0], dateutil.parser.parse("20000104T090000Z"))
 
+    def test_recurrence_rdate_several_periods(self):
+        """Every period in a multi-value RDATE is an occurrence, not just the first (#220)."""
+        raw = (
+            u"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nBEGIN:VEVENT\r\nUID:test\r\n"
+            u"DTSTAMP:20260101T000000Z\r\nDTSTART:20260101T090000Z\r\nRRULE:FREQ=DAILY;COUNT=1\r\n"
+            u"RDATE;VALUE=PERIOD:20260102T090000Z/PT45M,20260103T090000Z/20260103T110000Z\r\n"
+            u"END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        dates = list(base.readOne(raw).vevent.getrruleset())
+        self.assertEqual([d.day for d in dates], [1, 2, 3])
+        self.assertEqual(dates[2], dateutil.parser.parse("20260103T090000Z"))
+
     def test_recurrence_rdate_period_datetime_duration_value(self):
         raw = "BEGIN:VCALENDAR\r\n" \
               + "VERSION:2.0\r\n" \
