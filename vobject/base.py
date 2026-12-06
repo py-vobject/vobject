@@ -813,7 +813,7 @@ patterns['param'] = r"""
 patterns['params_grouped'] = r"""
 ; ( {name!s} )
 
-(?: =
+(?: ( = )
     (
         (?:   (?: {param_value!s} ) )?   # 0 or more parameter values, multiple
         (?: , (?: {param_value!s} ) )*   # parameters are comma separated
@@ -842,14 +842,18 @@ def parseParams(string):
     """
     all = params_re.findall(string)
     allParameters = []
-    for tup in all:
-        paramList = [tup[0]]  # tup looks like (name, valuesString)
-        for pair in param_values_re.findall(tup[1]):
+    for name, has_eq, values_str in all:
+        paramList = [name]
+        for pair in param_values_re.findall(values_str):
             # pair looks like ('', value) or (value, '')
             if pair[0] != '':
                 paramList.append(pair[0])
             else:
                 paramList.append(pair[1])
+        # An explicit "=" with no value is an empty value, not a bare
+        # (vCard 2.1 style) parameter.
+        if has_eq and len(paramList) == 1:
+            paramList.append('')
         allParameters.append(paramList)
     return allParameters
 
