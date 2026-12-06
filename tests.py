@@ -1157,6 +1157,28 @@ class TestIcalendar(unittest.TestCase):
             'PT20M'
         )
 
+    def test_generated_uids_are_random_uuids(self):
+        """
+        Generated UIDs are random UUIDs, distinct per component and kept on
+        later serializations; a UID set by the caller is kept.  They used to
+        include the local hostname (backport of #232).
+        """
+        import socket
+        import uuid
+        cal = base.newFromBehavior('vcalendar', '2.0')
+        cal.add('vevent')
+        cal.add('vevent')
+        text = cal.serialize()
+        uids = [event.uid.value for event in cal.vevent_list]
+        self.assertEqual([uuid.UUID(uid).version for uid in uids], [4, 4])
+        self.assertNotEqual(uids[0], uids[1])
+        self.assertNotIn(socket.gethostname(), text)
+        self.assertEqual(cal.serialize(), text)
+
+        cal = base.newFromBehavior('vcalendar', '2.0')
+        cal.add('vevent').add('uid').value = u"existing-calendar-uid"
+        self.assertEqual(base.readOne(cal.serialize()).vevent.uid.value, u"existing-calendar-uid")
+
     def test_delta_to_offset(self):
         """Test deltaToOffset() function."""
 
