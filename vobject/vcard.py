@@ -1295,6 +1295,8 @@ def serializeFields(obj, order=None, escape=backslashEscape):
     aren't lists, but code may have built one) is joined with ",".  escape
     defaults to vCard 3.0 backslash escaping.
     """
+    if isinstance(obj, str):
+        return obj + ';'
     fields = []
     if order is None:
         fields = [escape(",".join(val) if isinstance(val, (list, tuple)) else val) for val in obj]
