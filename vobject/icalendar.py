@@ -2126,6 +2126,11 @@ def stringToDateTime(s, tzinfo=None, strict=False):
     except TypeError:
         raise ParseError(f"'{s}' is not a valid DATE-TIME")
     year = year or 2000
+    if second == 60:
+        # A positive leap second.  datetime can't hold one, and RFC 5545 3.3.12
+        # says "Implementations that do not support leap seconds SHOULD
+        # interpret the second 60 as equivalent to the second 59".
+        second = 59
     if tzinfo is not None and hasattr(tzinfo, "localize"):  # Cater for pytz tzinfo instanes
         return tzinfo.localize(datetime.datetime(year, month, day, hour, minute, second))
     return datetime.datetime(year, month, day, hour, minute, second, 0, tzinfo)

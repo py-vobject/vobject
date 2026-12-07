@@ -315,6 +315,10 @@ vobject 1.0.0 (unreleased)
   reader.  The parameter pattern now matches each line in one way only;
   it accepts exactly the same lines as before (#149, reported with an
   analysis and a fix by Brian Willows).
+* A DATE-TIME with a leap second, such as `DTSTART:20161231T235960Z`, is
+  read as second 59, as RFC 5545 section 3.3.12 recommends, instead of
+  failing to parse and being read as an all-day DATE.  (The same change
+  was in #222, by besendorf, for strict mode only.)
 
 
 vobject 0.9.10 released
