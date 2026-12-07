@@ -808,13 +808,14 @@ patterns['param_value_grouped'] = """
 " ( {qsafe_char!s} * )" | ( {safe_char!s} + )
 """.format(**patterns)
 
-# get a parameter and its values, without any saved groups
+# get a parameter and its values, without any saved groups.  Each "=value" or
+# ",value" item starts at its "=" or ",", and an unquoted value stops at "="
+# (which then starts the next item): the same strings match as when unquoted
+# values could contain "=", but now in only one way, so a line that fails to
+# match fails in linear time instead of exponential (#149).
 patterns['param'] = r"""
-; (?: {name!s} )                     # parameter name
-(?:
-    (?: = (?: {param_value!s} ) )?   # 0 or more parameter values, multiple
-    (?: , (?: {param_value!s} ) )*   # parameters are comma separated
-)*
+; (?: {name!s} )                                  # parameter name
+(?: [=,] (?: "{qsafe_char!s}*" | [^";:,=]* ) )*   # =value and ,value items
 """.format(**patterns)
 
 # get a parameter, saving groups for name and value (value still needs parsing)
