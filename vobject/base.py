@@ -915,13 +915,14 @@ P_PARAM_VALUE = f' "{P_QSAFE_CHAR} * " | {P_SAFE_CHAR} * '
 # get a tuple of two elements, one will be empty, the other will have the value
 P_PARAM_VALUE_GROUPED = f' " ( {P_QSAFE_CHAR} * )" | ( {P_SAFE_CHAR} + ) '
 
-# get a parameter and its values, without any saved groups
+# get a parameter and its values, without any saved groups.  Each "=value" or
+# ",value" item starts at its "=" or ",", and an unquoted value stops at "="
+# (which then starts the next item): the same strings match as when unquoted
+# values could contain "=", but now in only one way, so a line that fails to
+# match fails in linear time instead of exponential (#149).
 P_PARAM = rf"""
-; (?: {P_NAME} )                     # parameter name
-(?:
-    (?: = (?: {P_PARAM_VALUE} ) )?   # 0 or more parameter values, multiple
-    (?: , (?: {P_PARAM_VALUE} ) )*   # parameters are comma separated
-)*
+; (?: {P_NAME} )                              # parameter name
+(?: [=,] (?: "{P_QSAFE_CHAR}*" | [^";:,=]* ) )*   # =value and ,value items
 """
 
 # get a parameter, saving groups for name, '=' presence, and value (value still needs parsing)

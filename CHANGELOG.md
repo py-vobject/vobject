@@ -309,6 +309,12 @@ vobject 1.0.0 (unreleased)
   about 0.1 s instead of 3 s (#114).  The output is unchanged.
 * Generated calendar UIDs are now random UUIDs (RFC 7986 section 5.3), which
   avoids disclosed the hostname in exported calendars (#232)
+* A malformed property header, such as one ending in an empty parameter
+  (`X;A=b,c;A=b,c;...;:value`), no longer takes exponential time to reject:
+  an 88-byte line took over five seconds, so untrusted input could hang a
+  reader.  The parameter pattern now matches each line in one way only;
+  it accepts exactly the same lines as before (#149, reported with an
+  analysis and a fix by Brian Willows).
 
 
 vobject 0.9.10 released
