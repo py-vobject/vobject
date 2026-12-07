@@ -22,6 +22,8 @@ There are two series of releases:
 * Versions 1.x support only Python 3.10 or later, and is the focus of ongoing feature development.
 
 Please report bugs and issues directly on [GitHub](https://github.com/py-vobject/vobject/issues).
+If a bug needs a sample vCard, [tools/anonymize_vcard.py](https://github.com/py-vobject/vobject/blob/master/tools/anonymize_vcard.py)
+replaces its personal details with random text while keeping its structure; it needs only Python 3.8 or later.
 
 VObject is licensed under the [Apache 2.0 license](http://www.apache.org/licenses/LICENSE-2.0).
 
