@@ -1233,6 +1233,40 @@ class TestIcalendar(unittest.TestCase):
         cal.add('vevent').add('uid').value = u"existing-calendar-uid"
         self.assertEqual(base.readOne(cal.serialize()).vevent.uid.value, u"existing-calendar-uid")
 
+    def test_vtimezone_multi_value_rdate(self):
+        """
+        Every value of a multi-value RDATE in a VTIMEZONE observance is a
+        transition (#244): it was read as text, so only the first value was
+        kept, and since 0.9.11 the whole line failed to parse.
+        """
+        source = (
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n"
+            "BEGIN:VTIMEZONE\r\nTZID:Europe/Rome\r\n"
+            "BEGIN:DAYLIGHT\r\nDTSTART:19710523T000000\r\n"
+            "RDATE:19710523T000000,19720528T000000\r\n"
+            "TZNAME:CEST\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\n"
+            "END:DAYLIGHT\r\n"
+            "BEGIN:STANDARD\r\nDTSTART:19710926T010000\r\n"
+            "RDATE:19710926T010000,19721001T010000\r\n"
+            "TZNAME:CET\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\n"
+            "END:STANDARD\r\nEND:VTIMEZONE\r\nEND:VCALENDAR\r\n"
+        )
+        one, two = datetime.timedelta(hours=1), datetime.timedelta(hours=2)
+        expected = [two, one, one, two, two, one]
+
+        def offsets(tzinfo):
+            return [tzinfo.utcoffset(datetime.datetime(*args)) for args in (
+                (1971, 7, 1, 12), (1971, 12, 1, 12), (1972, 5, 27, 12),
+                (1972, 7, 1, 12), (1972, 9, 30, 12), (1972, 10, 2, 12))]
+
+        cal = base.readOne(source)
+        self.assertEqual(offsets(cal.vtimezone.gettzinfo()), expected)
+        native = base.readOne(source)
+        native.vtimezone.transformToNative()
+        self.assertEqual(offsets(native.vtimezone.tzinfo), expected)
+        reparsed = base.readOne(cal.serialize())
+        self.assertEqual(offsets(reparsed.vtimezone.gettzinfo()), expected)
+
     def test_leap_second(self):
         """
         RFC 5545 3.3.12: second 60 (a positive leap second) is read as 59.
