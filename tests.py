@@ -1233,6 +1233,24 @@ class TestIcalendar(unittest.TestCase):
         cal.add('vevent').add('uid').value = u"existing-calendar-uid"
         self.assertEqual(base.readOne(cal.serialize()).vevent.uid.value, u"existing-calendar-uid")
 
+    def test_leap_second(self):
+        """
+        RFC 5545 3.3.12: second 60 (a positive leap second) is read as 59.
+        A DTSTART with one used to fail to parse as a DATE-TIME and be read
+        as an all-day DATE instead (backport of #240).
+        """
+        expected = datetime.datetime(2016, 12, 31, 23, 59, 59, tzinfo=tzutc())
+        cal = base.readOne(
+            u"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nBEGIN:VEVENT\r\nUID:leap\r\n"
+            u"DTSTAMP:20260101T000000Z\r\nDTSTART:20161231T235960Z\r\n"
+            u"RDATE;VALUE=PERIOD:20161231T235960Z/PT1H\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        self.assertEqual(cal.vevent.dtstart.value, expected)
+        self.assertEqual(cal.vevent.rdate.value[0][0], expected)
+        self.assertIn(u"DTSTART:20161231T235959Z", cal.serialize())
+        for strict in (False, True):
+            self.assertEqual(icalendar.stringToDateTime("19970630T235960Z", strict=strict).second, 59)
+
     def test_delta_to_offset(self):
         """Test deltaToOffset() function."""
 
