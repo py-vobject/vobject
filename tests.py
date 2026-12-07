@@ -618,6 +618,55 @@ class TestVobject(unittest.TestCase):
                 card.serialize(buf=textbuf)
                 self.assertEqual(textbuf.getvalue(), expected)
 
+    def test_malformed_parameters_fail_fast(self):
+        """
+        A malformed parameter list used to take exponential time to reject:
+        an 88-byte line took over five seconds (#149).  Run in a subprocess,
+        killed after 30 seconds, so a regression fails rather than hangs.
+        """
+        import subprocess
+        import sys
+        lines = [
+            "X" + ";A=b,c" * 40 + ";:v",  # a trailing empty parameter
+            "X" + ";A=b,c" * 40 + "=;:v",
+            "X;A" + "=" * 2000 + ";:v",
+            "X;A" + "=," * 2000 + ";:v",
+        ]
+        code = (
+            "import vobject\n"
+            "from vobject.base import parseLine, readOne, ParseError\n"
+            "for line in %r:\n"
+            "    try:\n"
+            "        parseLine(line)\n"
+            "    except ParseError:\n"
+            "        pass\n"
+            "    try:\n"
+            "        readOne('BEGIN:VCARD\\r\\nVERSION:3.0\\r\\nFN:x\\r\\nN:x;;;;\\r\\n' + line + '\\r\\nEND:VCARD\\r\\n')\n"
+            "    except ParseError:\n"
+            "        pass\n" % (lines,)
+        )
+        process = subprocess.Popen([sys.executable, "-c", code])
+        deadline = time.time() + 30
+        while process.poll() is None and time.time() < deadline:
+            time.sleep(0.05)
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+            self.fail("rejecting malformed parameters took more than 30 seconds")
+        self.assertEqual(process.returncode, 0)
+
+    def test_parameter_lines_parse_as_before(self):
+        """The faster parameter pattern accepts exactly the lines the old one did (#149)."""
+        cases = [
+            ("TEL;TYPE=WORK,VOICE:1", ("TEL", [["TYPE", "WORK", "VOICE"]], "1", None)),
+            ("X;A=b=c:v", ("X", [["A", "b=c"]], "v", None)),
+            ('X;A="q:x",y:v', ("X", [["A", "q:x", "y"]], "v", None)),
+            ('X;TYPE,c="q:;,":v', ("X", [["TYPE"]], "v", None)),
+            ("item1.ADR;TYPE=home;PREF:;;a;b;c;d;e", ("ADR", [["TYPE", "home"], ["PREF"]], ";;a;b;c;d;e", "item1")),
+        ]
+        for line, parsed in cases:
+            self.assertEqual(parseLine(line), parsed)
+
     def test_empty_parameter_value_kept(self):
         """
         A parameter with an explicit empty value (CN=) stays a parameter and
