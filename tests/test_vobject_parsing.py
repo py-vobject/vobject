@@ -431,3 +431,56 @@ def test_empty_param_value_preserved_not_singleton():
     serialized = cal.serialize()
     assert ";CN;" not in serialized
     assert "ATTENDEE;CN=;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:user@example.com" in serialized
+
+
+# --- #149: the parameter pattern must fail fast on malformed lines ---------
+
+
+SLOW_LINES = [
+    "X" + ";A=b,c" * 40 + ";:v",  # a trailing empty parameter
+    "X" + ";A=b,c" * 40 + "=;:v",
+    "X;A" + "=" * 2000 + ";:v",
+    "X;A" + "=," * 2000 + ";:v",
+]
+
+
+def test_malformed_parameters_fail_fast():
+    """
+    A malformed parameter list used to take exponential time to reject: an
+    88-byte line took over five seconds (#149).  Run in a subprocess, so a
+    regression fails the test rather than hanging it.
+    """
+    import subprocess
+    import sys
+
+    code = (
+        "import vobject\n"
+        f"lines = {SLOW_LINES!r}\n"
+        "for line in lines:\n"
+        "    try:\n"
+        "        vobject.base.parseLine(line)\n"
+        "    except vobject.base.ParseError:\n"
+        "        pass\n"
+        "    card = 'BEGIN:VCARD\\r\\nVERSION:3.0\\r\\nFN:x\\r\\nN:x;;;;\\r\\n' + line + '\\r\\nEND:VCARD\\r\\n'\n"
+        "    try:\n"
+        "        vobject.readOne(card)\n"
+        "    except vobject.base.ParseError:\n"
+        "        pass\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=30)
+
+
+@pytest.mark.parametrize(
+    "line,parsed",
+    [
+        ("TEL;TYPE=WORK,VOICE:1", ("TEL", [["TYPE", "WORK", "VOICE"]], "1", None)),
+        ("X;A=b=c:v", ("X", [["A", "b=c"]], "v", None)),  # "=" inside an unquoted value
+        ('X;A="q:x",y:v', ("X", [["A", "q:x", "y"]], "v", None)),
+        ('X;TYPE,c="q:;,":v', ("X", [["TYPE"]], "v", None)),
+        ("item1.ADR;TYPE=home;PREF:;;a;b;c;d;e", ("ADR", [["TYPE", "home"], ["PREF"]], ";;a;b;c;d;e", "item1")),
+        ("X;A=;B=,:v", ("X", [["A", ""], ["B", ""]], "v", None)),
+    ],
+)
+def test_parameter_lines_parse_as_before(line, parsed):
+    """The faster pattern accepts exactly the lines the old one did (#149)."""
+    assert vobject.base.parseLine(line) == parsed
