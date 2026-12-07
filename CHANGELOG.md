@@ -319,6 +319,10 @@ vobject 1.0.0 (unreleased)
   read as second 59, as RFC 5545 section 3.3.12 recommends, instead of
   failing to parse and being read as an all-day DATE.  (The same change
   was in #222, by besendorf, for strict mode only.)
+* Every value of a multi-value RDATE in a VTIMEZONE's STANDARD or DAYLIGHT
+  observance is now a transition.  These RDATEs were read as text, so only
+  the first value was kept (0.9.10 and earlier), or, since unescaped commas
+  stopped splitting text values (#128), the whole line failed to parse.
 
 
 vobject 0.9.10 released
