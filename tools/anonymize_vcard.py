@@ -16,17 +16,34 @@ How values are replaced:
 - Each letter or digit becomes a random one of the same kind: same case,
   same script (Latin, Greek, Cyrillic, Han, kana, Hangul, ...), encoding to
   the same number of bytes in the property's character set.  Punctuation,
-  spaces and backslash escapes are kept.  The same word is replaced the
-  same way throughout a run, so FN still matches N.
+  spaces and backslash escapes are kept.
+- Every occurrence is replaced independently: "Smith" in two cards (or in
+  FN and N) becomes two different words, so the output can't be decoded by
+  frequency analysis (the most common top-level domain being .com, say).
+  --consistent replaces the same word the same way throughout a run, for
+  the rare test that needs FN to match N; that output is much easier to
+  decode, so don't share it publicly.
 - UUIDs (e.g. in UID and MEMBER) become new random UUIDs, consistently, so
-  a group's members still match their cards.
-- Dates (BDAY, ANNIVERSARY, DEATHDATE) become random valid dates in the
-  same format; GEO coordinates random ones in range.
+  a group's members still match their cards.  That reveals nothing, since
+  the new UUIDs are random.
+- Dates and date-times, in any property (BDAY, REV, CREATED, X-ABDATE, ...)
+  become random valid ones in the same format; Apple's year 1604 ("no
+  year") is kept.  GEO coordinates become random ones in range.
 - URIs keep their scheme (tel:, mailto:, http:, ...); base64 data (PHOTO,
   LOGO, ...) becomes random base64 of the same length.
-- VERSION, PRODID, KIND, REV and other non-personal values are kept, as are
+- VERSION, PRODID, KIND and other non-personal values are kept, as are
   structural parameters (TYPE, PREF, ENCODING, CHARSET, VALUE, ...).
   Free-text parameters (SORT-AS, LABEL, X-...) are replaced.
+
+What isn't hidden: the length of every word, its case and script, all
+punctuation and formatting (so a phone number's or address's format can
+hint at its country), and the kept values above (PRODID names the software
+that wrote the file).  Someone who already knows a contact might match it
+by these; nobody can read a name from them.
+
+Randomness comes from the operating system (random.SystemRandom).  --seed
+uses a repeatable generator instead, for tests; don't share a seed you used
+for files you share.
 
 A summary is written to stderr.  Check the output before sharing it.  This
 script uses only the Python standard library (Python 3.8 or later), and
@@ -50,11 +67,13 @@ KEEP_PROPERTIES = {
     "PROFILE",
     "KIND",
     "CLASS",
-    "REV",
-    "CREATED",
     "LANG",
     "TZ",
     "X-ABSHOWAS",
+    "X-ABADR",  # Apple: the address's country code
+    "X-ADDRESSBOOKSERVER-KIND",  # Apple: individual or group
+    "X-SHARED-PHOTO-DISPLAY-PREF",
+    "X-IMAGETYPE",
 }
 DATE_PROPERTIES = {"BDAY", "ANNIVERSARY", "DEATHDATE", "X-ANNIVERSARY"}
 BINARY_PROPERTIES = {"PHOTO", "LOGO", "SOUND", "KEY"}
@@ -77,6 +96,9 @@ KEEP_PARAMETERS = {
     "INDEX",
     "LEVEL",
     "CC",
+    "DERIVED",
+    "X-APPLE-OMIT-YEAR",
+    "X-SERVICE-TYPE",
 }
 
 QUOTED_PRINTABLE = b"QUOTED-PRINTABLE"
@@ -113,6 +135,13 @@ SCHEMES = {
     "webcal",
     "file",
 }
+# A value that's a date and/or time, in any property (X-ABDATE, X-CREATED, ...).
+DATE_VALUE_RE = re.compile(
+    r"^(?:(?:\d{4}-?(?:0[1-9]|1[0-2])-?(?:0[1-9]|[12]\d|3[01])|--(?:0[1-9]|1[0-2])-?\d{2}|---\d{2})"
+    r"(?:T\d{2}(?::?\d{2}(?::?\d{2}(?:[.,]\d+)?)?)?)?|T\d{2}(?::?\d{2}(?::?\d{2})?)?)"
+    r"(?:Z|[+-]\d{2}(?::?\d{2})?)?$"
+)
+APPLE_NO_YEAR = "1604"  # Apple's year for a birthday without one
 APPLE_LABEL_RE = re.compile(r"^_\$!<[A-Za-z]+>!\$_$")
 BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
@@ -162,10 +191,11 @@ def byte_signature(data):
 
 
 class Anonymizer:
-    """Replaces values consistently, with one random generator per run."""
+    """Replaces values, each occurrence independently unless consistent is set."""
 
-    def __init__(self, seed=None, keep=(), default_charset="utf-8"):
-        self.random = random.Random(seed)
+    def __init__(self, seed=None, keep=(), default_charset="utf-8", consistent=False):
+        self.random = random.SystemRandom() if seed is None else random.Random(seed)
+        self.consistent = consistent
         self.keep = {name.upper() for name in keep}
         self.default_charset = default_charset
         self.words = {}
@@ -241,14 +271,14 @@ class Anonymizer:
             if unicodedata.category(char)[0] in "LN":
                 self.report["unreplaceable"] += 1
             return char
-        if len(candidates) > 1:
-            choice = self.random.choice(candidates)
-            while choice == char:
-                choice = self.random.choice(candidates)
-            return choice
-        return candidates[0]
+        others = [c for c in candidates if c != char]
+        # Choose among the others directly: redrawing on a match would make
+        # the number of draws depend on the original character.
+        return self.random.choice(others) if others else candidates[0]
 
     def replace_word(self, word, charset):
+        if not self.consistent:
+            return "".join(self.replace_char(char, charset) for char in word)
         key = (word, charset)
         if key not in self.words:
             self.words[key] = "".join(self.replace_char(char, charset) for char in word)
@@ -309,7 +339,7 @@ class Anonymizer:
         """A random valid date and/or time, in the same format."""
         match = re.match(r"^([0-9-]*)(T[0-9:]*)?(.*)$", text, re.DOTALL)
         date, time, rest = match.group(1), match.group(2) or "", match.group(3)
-        year = "%04d" % self.random.randint(1930, 2010)
+        year = APPLE_NO_YEAR if date.startswith(APPLE_NO_YEAR) else "%04d" % self.random.randint(1940, 2025)
         month = "%02d" % self.random.randint(1, 12)
         day = "%02d" % self.random.randint(1, 28)
         if date.startswith("---"):
@@ -388,7 +418,8 @@ class Anonymizer:
         """The replacement for one property's (decoded) value."""
         if APPLE_LABEL_RE.match(text):  # Apple's built-in labels, e.g. _$!<Mobile>!$_
             return text
-        if name in DATE_PROPERTIES and params.get("VALUE", "").lower() != "text":
+        is_text = params.get("VALUE", "").lower() == "text"
+        if (name in DATE_PROPERTIES and not is_text) or DATE_VALUE_RE.match(text):
             return self.replace_date(text)
         if name == "GEO":
             return self.replace_geo(text)
@@ -398,7 +429,10 @@ class Anonymizer:
         if name == "CLIENTPIDMAP":
             number, semicolon, uri = text.partition(";")
             return number + semicolon + self.replace_uuids_and_text(uri, charset, keep_scheme=True)
-        return self.replace_uuids_and_text(text, charset, keep_scheme=True)
+        new = self.replace_uuids_and_text(text, charset, keep_scheme=True)
+        if name == "TEL":  # a country code doesn't start with 0
+            new = re.sub(r"(?<=\+)0", lambda _: self.random.choice("123456789"), new)
+        return new
 
 
 def split_unquoted(text, separator):
@@ -604,14 +638,29 @@ def print_report(report, stream):
         print("%d character(s) had no similar replacement and were kept" % report["unreplaceable"], file=stream)
     for warning in report["warnings"]:
         print("Warning: " + warning, file=stream)
-    print("Check the output before sharing it.", file=stream)
+    if report.get("consistent"):
+        print(
+            "Warning: --consistent replaces each word the same way everywhere, which makes the output"
+            " much easier to decode; don't share it publicly",
+            file=stream,
+        )
+    print(
+        "Not hidden: word lengths, case and script, punctuation and formats (which can hint at a"
+        " country), and the kept values.  Check the output before sharing it.",
+        file=stream,
+    )
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Anonymize vCard files for sharing as test samples.")
     parser.add_argument("files", nargs="*", help="vCard files (default: standard input)")
     parser.add_argument("-o", "--output", help="output file (default: standard output)")
-    parser.add_argument("--seed", type=int, help="random seed, to repeat a run")
+    parser.add_argument("--seed", type=int, help="random seed, to repeat a run (for tests: don't share it)")
+    parser.add_argument(
+        "--consistent",
+        action="store_true",
+        help="replace the same word the same way everywhere (easier to decode: don't share the output)",
+    )
     parser.add_argument("--keep", action="append", default=[], metavar="PROPERTY", help="keep this property's values")
     parser.add_argument("--charset", default="utf-8", help="character set of values without CHARSET (default utf-8)")
     parser.add_argument("--quiet", action="store_true", help="don't print the summary")
@@ -619,7 +668,8 @@ def main(argv=None):
     charset = codec_name(args.charset)
     if charset is None:
         parser.error("unknown character set: %s" % args.charset)
-    anonymizer = Anonymizer(seed=args.seed, keep=args.keep, default_charset=charset)
+    anonymizer = Anonymizer(seed=args.seed, keep=args.keep, default_charset=charset, consistent=args.consistent)
+    anonymizer.report["consistent"] = args.consistent
     inputs = args.files or ["-"]
     results = []
     for path in inputs:
