@@ -238,6 +238,10 @@ def _match_any(regexes, text, need_full):
     return None
 
 
+def _format_date(value):
+    return f"{value.year:04d}{value.month:02d}{value.day:02d}"
+
+
 class DateAndOrTime(_Value):
     """A vCard 4.0 ``date-and-or-time`` value (RFC 6350 section 4.3.4).
 
@@ -326,10 +330,12 @@ class DateAndOrTime(_Value):
 
         Microseconds are dropped; an aware value gets ``Z`` or ``+hhmm``.
         """
+        # Not strftime("%Y"): before Python 3.14 it doesn't zero-pad years
+        # before 1000 on some platforms (glibc writes 999, not 0999).
         if isinstance(value, datetime.datetime):
-            return cls(value.strftime("%Y%m%dT%H%M%S") + _format_offset(value.utcoffset()))
+            return cls(_format_date(value) + value.strftime("T%H%M%S") + _format_offset(value.utcoffset()))
         if isinstance(value, datetime.date):
-            return cls(value.strftime("%Y%m%d"))
+            return cls(_format_date(value))
         if isinstance(value, datetime.time):
             return cls(value.strftime("T%H%M%S") + _format_offset(value.utcoffset()))
         raise TypeError(f"needs a date, time or datetime, not {type(value).__name__}")
