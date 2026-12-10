@@ -323,6 +323,10 @@ vobject 1.0.0 (unreleased)
   observance is now a transition.  These RDATEs were read as text, so only
   the first value was kept (0.9.10 and earlier), or, since unescaped commas
   stopped splitting text values (#128), the whole line failed to parse.
+* vCard dates before the year 1000 set from code, such as
+  `BDAY` = `date(999, 5, 6)`, are written as `09990506` instead of failing
+  with `ValueError` on Python 3.13 and earlier, whose `strftime("%Y")`
+  doesn't zero-pad the year on Linux.
 
 
 vobject 0.9.10 released
