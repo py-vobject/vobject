@@ -323,6 +323,8 @@ vobject 1.0.0 (unreleased)
   observance is now a transition.  These RDATEs were read as text, so only
   the first value was kept (0.9.10 and earlier), or, since unescaped commas
   stopped splitting text values (#128), the whole line failed to parse.
+* A text value ending in a lone backslash, such as `SUMMARY:C:\`, keeps
+  the backslash instead of being read as `C:\eof`.
 
 
 vobject 0.9.10 released

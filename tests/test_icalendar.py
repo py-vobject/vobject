@@ -297,6 +297,32 @@ def test_string_to_text_values():
     assert vobject.icalendar.stringToTextValues("abcd,efgh") == ["abcd", "efgh"]
 
 
+def test_string_to_text_values_trailing_backslash():
+    """
+    A lone backslash at the end of a value is kept as it is.
+    """
+    assert vobject.icalendar.stringToTextValues("abc\\") == ["abc\\"]
+    assert vobject.icalendar.stringToTextValues("a,b\\") == ["a", "b\\"]
+    assert vobject.icalendar.stringToTextValues("\\") == ["\\"]
+    assert vobject.icalendar.stringToTextValues("a\\\\") == ["a\\"]
+    assert vobject.icalendar.stringToTextValues("a\\\\\\") == ["a\\\\"]
+    assert vobject.icalendar.stringToTextValues("a;b\\", listSeparator=";") == ["a", "b\\"]
+
+
+def test_trailing_backslash_in_text_property():
+    """
+    A text value ending in a lone backslash doesn't gain "eof".
+    """
+    cal = vobject.readOne(
+        "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:C:\\\r\nCATEGORIES:a,b\\\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+    assert cal.vevent.summary.value == "C:\\"
+    assert cal.vevent.categories.value == ["a", "b\\"]
+    card = vobject.readOne("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\\\r\nN:a;b\\\r\nEND:VCARD\r\n")
+    assert card.fn.value == "x\\"
+    assert card.n.value.given == "b\\"
+
+
 def test_string_to_period():
     """
     Test datetime strings
