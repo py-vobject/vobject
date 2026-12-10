@@ -323,6 +323,10 @@ vobject 1.0.0 (unreleased)
   observance is now a transition.  These RDATEs were read as text, so only
   the first value was kept (0.9.10 and earlier), or, since unescaped commas
   stopped splitting text values (#128), the whole line failed to parse.
+* VTIMEZONEs generated from a time zone now include changes of UTC offset
+  that aren't DST transitions, such as Moscow's move to +04 in 2011 and
+  Almaty's to +05 in 2024.  They were left out, so for up to a year after
+  such a change, times were read back with the old offset.
 
 
 vobject 0.9.10 released
