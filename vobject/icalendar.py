@@ -2188,7 +2188,11 @@ def stringToTextValues(s, listSeparator=",", charList=None, strict=False):
                 current.append(char)
 
         elif state == "read escaped char":
-            if escapableChar(char):
+            if char == "eof":
+                # a lone backslash at the end of the value: keep it as it is
+                state = "end"
+                current.append("\\")
+            elif escapableChar(char):
                 state = "read normal"
                 if char in "nN":
                     current.append("\n")
