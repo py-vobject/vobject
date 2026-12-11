@@ -77,6 +77,7 @@ include = [
     "test_files/*.ics",
     "test_files/*.vcf",
     "tests",
+    "tools",
 ]
 
 [tool.black]
