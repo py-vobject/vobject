@@ -322,6 +322,10 @@ vobject 1.0.0 (unreleased)
 * New script `tools/anonymize_vcard.py` replaces the personal details in
   vCard files with random text of the same shape, keeping their structure,
   character sets and line lengths, so they can be shared as test samples.
+* Every value of a multi-value RDATE in a VTIMEZONE's STANDARD or DAYLIGHT
+  observance is now a transition.  These RDATEs were read as text, so only
+  the first value was kept (0.9.10 and earlier), or, since unescaped commas
+  stopped splitting text values (#128), the whole line failed to parse.
 
 
 vobject 0.9.10 released
