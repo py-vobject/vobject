@@ -127,6 +127,9 @@ More Details
 * Setting `rruleset` (`setrruleset()`) no longer raises `TypeError` when a
   rule has an ordinal BYDAY, such as the first Monday of the month
   (`BYDAY=1MO`) or the last Friday (`BYDAY=-1FR`).
+* Setting `rruleset` (`setrruleset()`) keeps a rule's `BYHOUR`, `BYMINUTE`
+  and `BYSECOND`, which were dropped: `FREQ=DAILY;BYHOUR=9,17` was written
+  as `FREQ=DAILY`, one occurrence a day at DTSTART's time.
 * UTC offsets with seconds, such as a historical local mean time of
   +00:20:34, are written with their seconds (`+002034`) in generated
   VTIMEZONEs instead of being cut to `+0020`; an offset that RFC 5545
