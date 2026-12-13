@@ -110,6 +110,9 @@ vobject 1.0.0 (unreleased)
   a DATE-TIME EXDATE or RDATE has a time zone; they're matched as UNTIL is.
 * `getrruleset()` includes the start of every period in an RDATE with
   several PERIOD values; only the first was used (#211, #220).
+* Setting `rruleset` (`setrruleset()`) no longer raises `TypeError` when a
+  rule has an ordinal BYDAY, such as the first Monday of the month
+  (`BYDAY=1MO`) or the last Friday (`BYDAY=-1FR`).
 * UTC offsets with seconds, such as a historical local mean time of
   +00:20:34, are written with their seconds (`+002034`) in generated
   VTIMEZONEs instead of being cut to `+0020`; an offset that RFC 5545
