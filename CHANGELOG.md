@@ -3,8 +3,22 @@ Python vObject Release Notes
 
 vobject 1.0.0 (unreleased)
 --
+Headlines
+* Drop support for Python 2.7
+* Add support for vCard 4.0
+* Add support for RFC 2739's `FBURL`, `CALADRURI`, `CAPURI` and `CALURI`
+* Add support for RFC 4770's `SOURCE` and `IMPP`
+* Add support for RFC 6474's `DEATHDATE`
+* Add support for RFC 6715's `ORG-DIRECTORY`
+* Add support for RFC 6868's `^` quoting
+* Add support for RFC 8605's `CONTACT-URI`
+* Add support for RFC 9554's extended `N` and `ADR` properties.
+* Fix various RDATE, EXDATE, VTIMEZONE, and RRULE issues
+* Fix various CHARSET and ENCODING issues
+* Fix various bytes vs strings issues, while retaining compatibility
+
+More Details
 * Supports CPython 3.10 or later.
-  * **Drops support for Python 2.7 and Python 3.9 and earlier**
 * Fix RDATE and EXDATE serialization.
   * `VALUE` is set from the native values' type, so periods built in code no
     longer need `VALUE=PERIOD`, and stale `VALUE` parameters are replaced.
@@ -201,14 +215,17 @@ vobject 1.0.0 (unreleased)
     `Address` its `room`, `apartment`, `floor`, `street_number`,
     `street_name`, `building`, `block`, `subdistrict`, `district`,
     `landmark` and `direction` (keyword arguments; existing positional
-    arguments are unchanged).  Components beyond those are kept in
-    `extra`.  Without any of them, `N` and `ADR` are written with 5 and 7
-    components, as before.
-  * Behaviour change: where the version doesn't allow them (more than 5
-    or 7 in 3.0 and 2.1, more than 7 or 18 in 4.0), `serialize()` raises
-    `ValidateError` rather than dropping them; use `validate=False` to
-    write them.  Empty components at the end, as in `N:Doe;John;;;;`,
-    hold nothing and are still dropped.
+    arguments are unchanged).  Without any of them, `N` and `ADR` are
+    written with 5 and 7 components, as before.
+  * Components beyond those the version allows (more than 5 or 7 in 2.1
+    and 3.0, more than 7 or 18 in 4.0) are kept in `extra`.  Writing
+    leaves them out, logging a warning, unless both `conform` and
+    `validate` are false; reading with `validate=True` raises
+    `ValidateError`, as does an `N` or `ADR` in 4.0 whose count is
+    between RFC 6350's and RFC 9554's.  This is mostly of interest for
+    Google Contacts' vCard 3.0 exports, whose `ADR` has the whole address,
+    formatted, as an 8th component.  Empty components at the end, as in
+    `N:Doe;John;;;;`, hold nothing and are dropped.
 * `repr()` of an `Address` shows the address, not `<Address: {self}>`.
 * RFC 6868 parameter value escapes in iCalendar and vCard 4.0: `^n` is
   a line break, `^'` a double quote and `^^` a `^`, so
@@ -308,7 +325,7 @@ vobject 1.0.0 (unreleased)
   character at a time, so serializing a 10 MB base64 attachment takes
   about 0.1 s instead of 3 s (#114).  The output is unchanged.
 * Generated calendar UIDs are now random UUIDs (RFC 7986 section 5.3), which
-  avoids disclosed the hostname in exported calendars (#232)
+  avoids disclosing the hostname in exported calendars (#232)
 * A malformed property header, such as one ending in an empty parameter
   (`X;A=b,c;A=b,c;...;:value`), no longer takes exponential time to reject:
   an 88-byte line took over five seconds, so untrusted input could hang a
@@ -323,18 +340,6 @@ vobject 1.0.0 (unreleased)
   observance is now a transition.  These RDATEs were read as text, so only
   the first value was kept (0.9.10 and earlier), or, since unescaped commas
   stopped splitting text values (#128), the whole line failed to parse.
-* RFC9554 extends vCard 4.0's N and ADR structured properties with
-  additional fields.  For vCard 2.1 and vCard 3.0, vobject will now
-  read any extra components into their `extra` attribute, and
-  `serialize()` will ignore them unless both the `conform` and
-  `validate` flags are false.  For vCard 4.0, if there are additional
-  components up to the new RFC9554 limits, they are read into the new
-  attributes.  Components beyond the new limits behave the same as for
-  2.1/3.0.  When reading with `validate` enabled, incorrect component
-  counts generate a warning, as does writing with `conform` enabled.
-  This is mostly of interest in processing Google vCard 3.0 exports,
-  which have a complete formatted address as the 8th component of an
-  ADR.
 
 
 vobject 0.9.10 released
