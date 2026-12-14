@@ -1320,18 +1320,24 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
     """
     outbuf = buf or io.StringIO()
 
+    def headerToken(value, kind="name"):
+        """value, if it's a valid name for the header; else raise VObjectError."""
+        if not isinstance(value, str) or re.fullmatch(P_NAME, value) is None:
+            raise VObjectError(f"invalid {kind} {value!r}: use only letters, digits, '-', and '_'")
+        return value
+
     if isinstance(obj, Component):
         if obj.group is None:
             groupString = ""
         else:
-            groupString = obj.group + "."
+            groupString = headerToken(obj.group, "group") + "."
         if obj.useBegin:
-            foldOneLine(outbuf, f"{groupString}BEGIN:{obj.name}", lineLength)
+            foldOneLine(outbuf, f"{groupString}BEGIN:{headerToken(obj.name)}", lineLength)
         for child in obj.getSortedChildren():
             # validate is recursive, we only need to validate once
             child.serialize(outbuf, lineLength, validate=False, add_implicit=add_implicit, conform=conform)
         if obj.useBegin:
-            foldOneLine(outbuf, f"{groupString}END:{obj.name}", lineLength)
+            foldOneLine(outbuf, f"{groupString}END:{headerToken(obj.name)}", lineLength)
 
     elif isinstance(obj, ContentLine):
         startedEncoded = obj.encoded
@@ -1341,9 +1347,10 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
         s = io.StringIO()
 
         if obj.group is not None:
-            s.write(obj.group + ".")
-        s.write(str_(obj.name.upper()))
+            s.write(headerToken(obj.group, "group") + ".")
+        s.write(str_(headerToken(obj.name).upper()))
         for param in obj.singletonparams:
+            headerToken(param, "parameter")
             try:
                 s.write(f";{param}")
             except (UnicodeDecodeError, UnicodeEncodeError):
@@ -1351,6 +1358,7 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
         keys = sorted(obj.params.keys())
         caret = usesCaretEscaping(obj)
         for key in keys:
+            headerToken(key, "parameter name")
             paramstr = ",".join(dquoteEscape(caretEncode(p) if caret else p) for p in obj.params[key])
             try:
                 s.write(f";{key}={paramstr}")
