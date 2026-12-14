@@ -366,6 +366,10 @@ More Details
   multi-value RDATE or EXDATE and at both ends of a PERIOD too.  They used
   to be accepted, or misread.  Reading without validation is unchanged
   (#213, #222).
+* An empty RDATE or EXDATE (`EXDATE:`) no longer makes `getrruleset()`
+  raise `IndexError`: it's ignored.  Reading with `validate=True` still
+  rejects it.  Reported by besendorf.
+
 
 vobject 0.9.10 released
 --
