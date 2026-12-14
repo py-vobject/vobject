@@ -734,7 +734,7 @@ class RecurringComponent(Component):
                         days.extend(WEEKDAYS[n] for n in rule._byweekday)
 
                     if rule._bynweekday is not None:
-                        days.extend(n + WEEKDAYS[day] for day, n in rule._bynweekday)
+                        days.extend(str(n) + WEEKDAYS[day] for day, n in rule._bynweekday)
 
                     if len(days) > 0:
                         values['BYDAY'] = days
