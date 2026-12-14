@@ -3,6 +3,7 @@ import pickle
 
 import pytest
 
+import vobject
 from vobject.values import ClientPidMap, DateAndOrTime, Gender, Geo, LanguageTag, Timestamp, Uri, UtcOffset
 
 UTC = datetime.timezone.utc
@@ -255,6 +256,9 @@ def test_date_and_or_time_to_python(text, expected):
     "value,text",
     [
         (datetime.date(1985, 4, 12), "19850412"),
+        (datetime.date(999, 4, 12), "09990412"),
+        (datetime.date(1, 1, 1), "00010101"),
+        (datetime.datetime(999, 10, 22, 14, 0, 0), "09991022T140000"),
         (datetime.datetime(1996, 10, 22, 14, 0, 0), "19961022T140000"),
         (datetime.datetime(1996, 10, 22, 14, 0, 0, 999999, tzinfo=UTC), "19961022T140000Z"),
         (
@@ -268,6 +272,15 @@ def test_date_and_or_time_to_python(text, expected):
 def test_date_and_or_time_from_python(value, text):
     result = DateAndOrTime.from_python(value)
     assert result == text and type(result) is DateAndOrTime
+
+
+def test_vcard40_bday_before_year_1000():
+    card = vobject.vCard("4.0")
+    card.add("fn").value = "x"
+    card.add("bday").value = datetime.date(999, 5, 6)
+    text = card.serialize()
+    assert "BDAY:09990506\r\n" in text
+    assert vobject.readOne(text).bday.value.to_python() == datetime.date(999, 5, 6)
 
 
 def test_date_and_or_time_from_python_invalid():
