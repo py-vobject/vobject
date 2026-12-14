@@ -152,21 +152,48 @@ def test_object_charset_and_undecodable_bytes():
     assert len(out) == len(data)
 
 
-def test_consistent_replacements():
-    """The same word and the same UUID are replaced the same way, so cards still match up."""
-    uid = b"6F2B3C4D-1234-4ABC-8DEF-0123456789AB"
-    data = (
+def _group_and_member(uid):
+    return (
         _card(b"UID:urn:uuid:" + uid.lower(), b"NOTE:Jane Doe")
         + b"BEGIN:VCARD\r\nVERSION:4.0\r\nKIND:group\r\nFN:Doe Family\r\nMEMBER:urn:uuid:"
         + uid.lower()
         + b"\r\nEND:VCARD\r\n"
     )
-    out, _report = _anonymize(data)
+
+
+def test_uuids_consistent_words_not():
+    """By default UUIDs still match up, but each occurrence of a word is replaced independently."""
+    uid = b"6F2B3C4D-1234-4ABC-8DEF-0123456789AB"
+    out, _report = _anonymize(_group_and_member(uid))
     cards = list(vobject.readComponents(out))
     assert cards[1].member.value == cards[0].uid.value
     assert cards[0].uid.value.startswith("urn:uuid:") and uid.lower().decode() not in cards[0].uid.value
+    assert cards[1].fn.value.split(" ")[0] != cards[0].note.value.split(" ")[1]
+    # the same word, many times: almost never the same replacement twice
+    out, _report = _anonymize(_card(*[b"NOTE:Kensington"] * 20))
+    notes = [line for line in out.split(b"\r\n") if line.startswith(b"NOTE:")]
+    assert len(set(notes)) > 15
+
+
+def test_consistent_option():
+    """--consistent: the same word is replaced the same way, so FN still matches N."""
+    uid = b"6F2B3C4D-1234-4ABC-8DEF-0123456789AB"
+    out, _report = _anonymize(_group_and_member(uid), consistent=True)
+    cards = list(vobject.readComponents(out))
+    assert cards[1].member.value == cards[0].uid.value
     doe = cards[0].note.value.split(" ")[1]
     assert cards[1].fn.value.split(" ")[0] == doe != "Doe"
+
+
+def test_system_random_unless_seeded():
+    assert isinstance(anonymize_vcard.Anonymizer().random, anonymize_vcard.random.SystemRandom)
+    assert not isinstance(anonymize_vcard.Anonymizer(seed=1).random, anonymize_vcard.random.SystemRandom)
+
+
+def test_never_the_original_character():
+    anonymizer = anonymize_vcard.Anonymizer(seed=5)
+    for char in "aZ5éЖ漢":
+        assert all(anonymizer.replace_char(char, "utf-8") != char for _ in range(200))
 
 
 def test_seed():
@@ -183,13 +210,21 @@ def test_kept_values_and_parameters():
         b"item2.X-ABLabel:Grandma's phone",
         b'N;SORT-AS="Doe,Jane":Doe;Jane;;;',
         b"EMAIL;TYPE=INTERNET,x-Private:jane@example.com",
-        b"REV:2024-01-01T00:00:00Z",
         b"NOTE:a\\, b\\nc",
+        b"X-ADDRESSBOOKSERVER-KIND:group",
+        b"item3.X-ABADR:us",
+        b"IMPP;X-SERVICE-TYPE=AIM:aim:janedoe",
+        b"FN;DERIVED=TRUE:Jane Doe",
         version="3.0",
     )
     out, _report = _anonymize(data)
     assert _line(out, b"PRODID") == b"PRODID:-//Apple Inc.//iOS 17.0//EN"
-    assert _line(out, b"REV") == b"REV:2024-01-01T00:00:00Z"
+    assert _line(out, b"X-ADDRESSBOOKSERVER-KIND") == b"X-ADDRESSBOOKSERVER-KIND:group"
+    assert _line(out, b"item3.X-ABADR") == b"item3.X-ABADR:us"
+    impp = _line(out, b"IMPP")
+    assert impp.startswith(b"IMPP;X-SERVICE-TYPE=AIM:aim:") and b"janedoe" not in impp
+    derived = [line for line in out.split(b"\r\n") if line.startswith(b"FN;")][0]
+    assert derived.startswith(b"FN;DERIVED=TRUE:") and b"Jane" not in derived
     tel = _line(out, b"item1.TEL")
     assert tel.startswith(b"item1.TEL;TYPE=CELL,pref:+") and tel != b"item1.TEL;TYPE=CELL,pref:+1 555 0100"
     assert re.fullmatch(rb"item1\.TEL;TYPE=CELL,pref:\+\d \d{3} \d{4}", tel)
@@ -227,6 +262,46 @@ def test_dates_stay_valid(value, pattern):
     assert re.fullmatch(pattern, new) and new != value
     card = vobject.readOne(out)
     assert card.bday.value.to_python() is not None or new.startswith(b"--")
+
+
+@pytest.mark.parametrize(
+    "line,pattern",
+    [
+        (b"REV:2024-01-01T00:00:00Z", rb"REV:(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}Z"),
+        (b"CREATED:20131205T003214Z", rb"CREATED:(\d{4})(\d{2})(\d{2})T\d{6}Z"),
+        (b"item1.X-ABDATE;TYPE=PREF:2015-03-25", rb"item1\.X-ABDATE;TYPE=PREF:(\d{4})-(\d{2})-(\d{2})"),
+        (b"X-CREATED:2015-03-25T16:45:12Z", rb"X-CREATED:(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}Z"),
+    ],
+)
+def test_dates_in_any_property(line, pattern):
+    """Timestamps and X- dates are replaced, and stay valid dates."""
+    out, _report = _anonymize(_card(line))
+    new = _line(out, line.split(b":")[0].split(b";")[0])
+    match = re.fullmatch(pattern, new)
+    assert match and new != line
+    year, month, day = (int(g) for g in match.groups())
+    assert 1 <= month <= 12 and 1 <= day <= 28 and year >= 1940
+
+
+def test_dates_kept_with_keep_option():
+    out, _report = _anonymize(_card(b"REV:2024-01-01T00:00:00Z"), keep=["REV"])
+    assert _line(out, b"REV") == b"REV:2024-01-01T00:00:00Z"
+
+
+def test_apple_birthday_without_a_year():
+    out, _report = _anonymize(_card(b"BDAY;X-APPLE-OMIT-YEAR=1604:1604-02-14"))
+    bday = _line(out, b"BDAY")
+    assert (
+        re.fullmatch(rb"BDAY;X-APPLE-OMIT-YEAR=1604:1604-\d{2}-\d{2}", bday)
+        and bday != b"BDAY;X-APPLE-OMIT-YEAR=1604:1604-02-14"
+    )
+
+
+def test_phone_country_code_not_zero():
+    data = _card(*[b"TEL:+1 555 0100"] * 50, b"TEL:tel:+1-555-0100")
+    out, _report = _anonymize(data)
+    tels = [line for line in out.split(b"\r\n") if line.startswith(b"TEL:")]
+    assert len(tels) == 51 and not any(b"+0" in tel for tel in tels)
 
 
 def test_geo_in_range():
