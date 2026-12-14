@@ -360,7 +360,12 @@ More Details
   that aren't DST transitions, such as Moscow's move to +04 in 2011 and
   Almaty's to +05 in 2024.  They were left out, so for up to a year after
   such a change, times were read back with the old offset.
-
+* Reading iCalendar with `validate=True` now rejects malformed DATE and
+  DATE-TIME values, such as wrong separators, trailing characters,
+  impossible dates (`20250230`) and the year 0, in each value of a
+  multi-value RDATE or EXDATE and at both ends of a PERIOD too.  They used
+  to be accepted, or misread.  Reading without validation is unchanged
+  (#213, #222).
 
 vobject 0.9.10 released
 --
