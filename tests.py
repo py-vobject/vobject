@@ -1480,6 +1480,47 @@ class TestIcalendar(unittest.TestCase):
             datetime.datetime(2006, 12, 28, 23, 0, tzinfo=tzutc())
         )
 
+    def test_set_rruleset_with_ordinal_byday(self):
+        """
+        An ordinal BYDAY, such as the first Monday of the month, is written
+        as "1MO".  Setting the rruleset used to raise TypeError (#253).
+        """
+        cases = [
+            ("FREQ=MONTHLY;COUNT=3;BYDAY=1MO", "FREQ=MONTHLY;COUNT=3;BYDAY=1MO"),
+            ("FREQ=MONTHLY;COUNT=3;BYDAY=-1FR", "FREQ=MONTHLY;COUNT=3;BYDAY=-1FR"),
+            ("FREQ=YEARLY;COUNT=3;BYMONTH=11;BYDAY=4TH", "FREQ=YEARLY;COUNT=3;BYDAY=4TH;BYMONTH=11"),
+            ("FREQ=MONTHLY;COUNT=4;BYDAY=MO,2TU", "FREQ=MONTHLY;COUNT=4;BYDAY=MO,2TU"),
+        ]
+        for rule, expected in cases:
+            vevent = icalendar.RecurringComponent(name='VEVENT')
+            vevent.add('dtstart').value = datetime.datetime(2024, 1, 1, 9)
+            vevent.add('rrule').value = rule
+            before = vevent.rruleset
+            vevent.rruleset = before
+            # the parts' order isn't significant, and differs on Python 2.7
+            parts = vevent.rrule.value.split(';')
+            self.assertEqual(parts[0], expected.split(';')[0])
+            self.assertEqual(sorted(parts), sorted(expected.split(';')))
+            self.assertEqual(list(vevent.rruleset), list(before))
+
+    def test_set_rruleset_built_in_code_with_ordinal_byday(self):
+        """
+        The last Friday of the month, built with dateutil, is written as
+        "-1FR" (#253).
+        """
+        dtstart = datetime.datetime(2024, 1, 1, 9)
+        rules = rruleset()
+        rules.rrule(rrule(MONTHLY, byweekday=rrule_module.FR(-1), count=3, dtstart=dtstart))
+        vevent = icalendar.RecurringComponent(name='VEVENT')
+        vevent.add('dtstart').value = dtstart
+        vevent.rruleset = rules
+        self.assertEqual(vevent.rrule.value, "FREQ=MONTHLY;COUNT=3;BYDAY=-1FR")
+        self.assertEqual(list(vevent.rruleset), [
+            datetime.datetime(2024, 1, 26, 9),
+            datetime.datetime(2024, 2, 23, 9),
+            datetime.datetime(2024, 3, 29, 9),
+        ])
+
     def test_recurring_component(self):
         """
         Test recurring events
