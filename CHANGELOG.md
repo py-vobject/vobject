@@ -350,6 +350,10 @@ More Details
   `BDAY` = `date(999, 5, 6)`, are written as `09990506` instead of failing
   with `ValueError` on Python 3.13 and earlier, whose `strftime("%Y")`
   doesn't zero-pad the year on Linux.
+* VTIMEZONEs generated from a time zone now include changes of UTC offset
+  that aren't DST transitions, such as Moscow's move to +04 in 2011 and
+  Almaty's to +05 in 2024.  They were left out, so for up to a year after
+  such a change, times were read back with the old offset.
 
 
 vobject 0.9.10 released

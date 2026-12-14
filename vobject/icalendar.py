@@ -270,6 +270,25 @@ class TimezoneComponent(Component):
                             oldrule["end"] = year - 1
                             completed[transitionTo].append(oldrule)
                             working[transitionTo] = rule
+
+                    # The offset can still change during the year without a
+                    # DST transition, as when Moscow moved to +04 in 2011:
+                    # end the rule in effect and start one at each change.
+                    for onset, offsetfrom, offset, name in getOffsetChanges(year, tzinfo):
+                        completed[transitionTo].append(dict(working[transitionTo], end=year))
+                        working[transitionTo] = {
+                            "end": None,
+                            "start": onset,
+                            "last": onset,
+                            "month": onset.month,
+                            "weekday": onset.weekday(),
+                            "hour": onset.hour,
+                            "name": name,
+                            "plus": int((onset.day - 1) / 7 + 1),
+                            "minus": fromLastWeek(onset),
+                            "offset": offset,
+                            "offsetfrom": offsetfrom,
+                        }
                 elif transition is None:
                     # transitionTo is not in effect
                     if oldrule is not None:
@@ -2459,6 +2478,63 @@ def getTransition(transitionTo, year, tzinfo):
             return uncorrected + datetime.timedelta(hours=2)
         else:
             return uncorrected + datetime.timedelta(hours=1)
+
+
+def getOffsetChanges(year, tzinfo):
+    """
+    Find the changes of UTC offset in a year with no DST transition.
+
+    getTransition() only sees DST starting or ending, so it misses a zone
+    moving its offset while DST stays off (or on), as Moscow did in 2011
+    and 2014.  Return a list of (onset, offsetfrom, offset, name), one for
+    each change in year that leaves dst() as it was, where onset is the
+    naive local time in the old offset.  The offset is sampled weekly, so a
+    change undone within a week is missed.
+    """
+    second = datetime.timedelta(seconds=1)
+    week = datetime.timedelta(weeks=1)
+
+    def offset_at(instant):
+        return instant.astimezone(tzinfo).utcoffset()
+
+    def to_utc(local):
+        return (local - tzinfo.utcoffset(local)).replace(tzinfo=datetime.timezone.utc)
+
+    changes = []
+    try:
+        newyear = datetime.datetime(year, 1, 1)
+        offsetfrom = tzinfo.utcoffset(newyear)
+        low = to_utc(newyear)
+        if offset_at(low) != offsetfrom:
+            # the offset at New Year isn't the one in effect
+            return []
+        end = to_utc(datetime.datetime(year + 1, 1, 1)) - second
+        samples = [low + week * n for n in range(1, 53) if low + week * n < end]
+        for sample in samples + [end]:
+            while offset_at(sample) != offsetfrom:
+                # bisect to the first second with a new offset
+                high = sample
+                while high - low > second:
+                    middle = low + (high - low) // 2
+                    if offset_at(middle) == offsetfrom:
+                        low = middle
+                    else:
+                        high = middle
+                changed = high.astimezone(tzinfo)
+                if changed.dst() == low.astimezone(tzinfo).dst():
+                    # DST starting or ending is left as it was, even in
+                    # December, where getTransition() doesn't look
+                    onset = high.replace(tzinfo=None) + offsetfrom
+                    changes.append((onset, offsetfrom, changed.utcoffset(), changed.tzname()))
+                offsetfrom = changed.utcoffset()
+                low = high
+            low = sample
+    except (ValueError, OverflowError, TypeError, pytz.AmbiguousTimeError, pytz.NonExistentTimeError):
+        # e.g. a tzinfo whose utcoffset() is None, or that can't convert
+        # from UTC because its dst() is None, or a pytz zone in which the
+        # next New Year's midnight is ambiguous or doesn't exist
+        return []
+    return changes
 
 
 def tzinfo_eq(tzinfo1, tzinfo2, startYear=2000, endYear=2020):
