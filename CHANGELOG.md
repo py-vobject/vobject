@@ -346,6 +346,8 @@ More Details
   observance is now a transition.  These RDATEs were read as text, so only
   the first value was kept (0.9.10 and earlier), or, since unescaped commas
   stopped splitting text values (#128), the whole line failed to parse.
+* A text value ending in a lone backslash, such as `SUMMARY:C:\`, keeps
+  the backslash instead of being read as `C:\eof`.
 * vCard dates before the year 1000 set from code, such as
   `BDAY` = `date(999, 5, 6)`, are written as `09990506` instead of failing
   with `ValueError` on Python 3.13 and earlier, whose `strftime("%Y")`
