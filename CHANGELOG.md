@@ -366,6 +366,15 @@ More Details
   multi-value RDATE or EXDATE and at both ends of a PERIOD too.  They used
   to be accepted, or misread.  Reading without validation is unchanged
   (#213, #222).
+* An empty RDATE or EXDATE (`EXDATE:`) no longer makes `getrruleset()`
+  raise `IndexError`: it's ignored.  Reading with `validate=True` still
+  rejects it.  Reported by besendorf.
+* Writing a component, property, group or parameter whose name was set
+  from code and contains anything but letters, digits, `-` or `_` now
+  raises `VObjectError` naming it, instead of writing it as it is.  A
+  name containing a line break could add lines to the output.  Names
+  read from a file are unaffected.  Reported by besendorf.
+
 
 vobject 0.9.10 released
 --
