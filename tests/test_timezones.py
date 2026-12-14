@@ -213,7 +213,7 @@ def test_timezone_serializing():
     ev.dtstart.value = datetime.datetime(2005, 10, 12, 9, tzinfo=apple)
 
 
-def test_pytz_timezone_serializing():
+def test_pytz_timezone_serializing(monkeypatch):
     """
     Serializing with timezones from pytz test
     """
@@ -222,7 +222,10 @@ def test_pytz_timezone_serializing():
     except ImportError:
         pytest.skip("pytz not installed")
 
-    # Avoid conflicting cached tzinfo from other tests
+    # Avoid conflicting cached tzinfo from other tests.  Unregister on a copy
+    # of the TZID registry, so later tests still find "UTC" as tzutc().
+    monkeypatch.setattr(vobject.icalendar, "__tzidMap", dict(vobject.icalendar.__tzidMap))
+
     def unregister_tzid(tzid):
         """Clear tzid from icalendar TZID registry"""
         if vobject.icalendar.getTzid(tzid, False):
