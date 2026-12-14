@@ -39,10 +39,15 @@ class _Structured:
     _order = ()
     _base_length = 0  # components written when the RFC 9554 ones are empty
     extra = ()  # set per instance
+    # How many components extra follows: len(_order), or _base_length for a
+    # value read from vCard 2.1 or 3.0, which don't have RFC 9554's.
+    _extra_after = None
 
     def components(self):
         """The names of the components to write: the original ones, or all."""
-        if self.extra or any(getattr(self, name) for name in self._order[self._base_length :]):
+        if any(getattr(self, name) for name in self._order[self._base_length :]):
+            return self._order
+        if self.extra and (self._extra_after or len(self._order)) > self._base_length:
             return self._order
         return self._order[: self._base_length]
 
@@ -431,6 +436,8 @@ class VCard3_0(VCardBehavior):
 
     # The most components N and ADR may have (RFC 2426; RFC 9554 for 4.0).
     structuredComponents = {"N": 5, "ADR": 7}
+    # 4.0: as read, N and ADR have either RFC 6350's components or RFC 9554's.
+    structuredBaseComponents = {}
 
     # Properties whose default value type isn't text.
     valueTypes = VCARD_3_0_VALUE_TYPES
@@ -589,11 +596,28 @@ class VCard3_0(VCardBehavior):
 
     @classmethod
     def structuredProblem(cls, line):
-        """A message if line's N or ADR has more components than allowed."""
+        """
+        A message if line's N or ADR has more components than allowed: as
+        read (a string, when reading validates) or as it will be written.
+        """
         limit = cls.structuredComponents.get(line.name.upper())
-        if limit is None or not isinstance(line.value, _Structured):
+        if limit is None:
             return None
-        count = line.value.componentCount()
+        if isinstance(line.value, _Structured):
+            count = line.value.componentCount()
+        elif isinstance(line.value, str):
+            components = (splitComponents if isVCard21(line) else splitFields)(line.value)
+            base = cls.structuredBaseComponents.get(line.name.upper(), limit)
+            while len(components) > base and _isEmpty(components[-1]):
+                components.pop()  # empty trailing components hold nothing
+            count = len(components)
+            if base < count < limit:
+                return (
+                    f"{line.name} has {count} components, but vCard {cls.versionString} allows "
+                    f"{base} (RFC 6350) or {limit} (RFC 9554)"
+                )
+        else:
+            return None
         if count <= limit:
             return None
         return f"{line.name} has {count} components, but vCard {cls.versionString} allows at most {limit}"
@@ -658,8 +682,11 @@ class VCard3_0(VCardBehavior):
         """
         Respell each property's ENCODING the way this version writes it,
         and (in 3.0) drop a property's own CHARSET: the value is then written
-        in the object's charset (UTF-8, or serialize()'s charset).
+        in the object's charset (UTF-8, or serialize()'s charset).  Also drop
+        N and ADR components beyond those this version allows (see
+        dropExtraComponents()).
         """
+        undoExtras = cls.dropExtraComponents(obj)
         saved = []
         for line in obj.lines():
             conformed = cls.encodingRules.conformed(line)
@@ -682,6 +709,43 @@ class VCard3_0(VCardBehavior):
                 line.params.clear()
                 line.params.update(params)
                 line.singletonparams = singles
+            undoExtras()
+
+        return undo
+
+    @classmethod
+    def dropExtraComponents(cls, obj):
+        """
+        Leave out N and ADR components beyond those the version allows (5
+        and 7 in 2.1 and 3.0, e.g. Google Contacts' formatted address as an
+        eighth ADR component; RFC 9554's 7 and 18 in 4.0), logging a
+        warning.  They stay in the value's extra; no known reader uses them
+        (Google, Apple and Thunderbird ignore LABEL too).  Returns a
+        function that puts them back.
+        """
+        changed = []
+        for line in obj.lines():
+            name = line.name.upper()
+            limit = cls.structuredComponents.get(name)
+            if limit is None or not isinstance(line.value, _Structured) or not line.value.extra:
+                continue
+            if line.value.componentCount() - len(line.value.extra) > limit:
+                continue  # RFC 9554 components too: no valid equivalent, so validation reports it
+            where = f" (line {line.lineNumber})" if getattr(line, "lineNumber", None) else ""
+            logger.warning(
+                "Leaving out %s's %d component(s) beyond the %d vCard %s allows%s",
+                name,
+                len(line.value.extra),
+                limit,
+                cls.versionString,
+                where,
+            )
+            changed.append((line, line.value.extra))
+            line.value.extra = []
+
+        def undo():
+            for line, extra in changed:
+                line.value.extra = extra
 
         return undo
 
@@ -964,6 +1028,7 @@ class VCard4_0(VCard3_0):
     tzOffsetValue = "utc-offset"  # RFC 6350 6.5.1: "Value and parameter MUST match"
     tzNameValue = None  # text is the default
     structuredComponents = {"N": 7, "ADR": 18}  # RFC 9554
+    structuredBaseComponents = {"N": 5, "ADR": 7}  # RFC 6350
     # N is optional in 4.0; FN is required (RFC 6350 sec. 6).
     knownChildren = {**VCard3_0.knownChildren, "N": (0, 1, None)}
     implicitName = False
@@ -1314,19 +1379,30 @@ def _isEmpty(component):
     return all(not v for v in toList(component))
 
 
-def _structured(cls, components):
+def _structured(cls, components, limit=None):
     """
     Build a Name or Address from its components, keeping any extra ones.
-    Empty components at the end (``N:Doe;John;;;;``) hold nothing, so they
-    aren't kept as extras.
+    limit is how many components the card's version has (5 or 7 in vCard
+    2.1 and 3.0): any beyond those are extras, not RFC 9554's.  Empty
+    components at the end (``N:Doe;John;;;;``) hold nothing, so they aren't
+    kept as extras.
     """
     known = len(cls._order)  # pylint: disable=protected-access
+    if limit is not None:
+        known = min(known, limit)
     value = cls(**dict(zip(cls._order, components[:known])))  # pylint: disable=protected-access
     extra = list(components[known:])
     while extra and _isEmpty(extra[-1]):
         extra.pop()
     value.extra = extra
+    value._extra_after = known  # pylint: disable=protected-access
     return value
+
+
+def _componentLimit(line):
+    """How many N or ADR components line's card version has, or None."""
+    limits = getattr(getattr(line, "parentBehavior", None), "structuredComponents", {})
+    return limits.get(line.name.upper())
 
 
 def serializeStructured(value, escape):
@@ -1353,7 +1429,7 @@ class NameBehavior(VCardBehavior):
         obj.isNative = True
         # vCard 2.1's N components aren't lists: a comma is part of the text.
         split = splitComponents if isVCard21(obj) else splitFields
-        obj.value = _structured(Name, split(obj.value))
+        obj.value = _structured(Name, split(obj.value), _componentLimit(obj))
         return obj
 
     @staticmethod
@@ -1386,7 +1462,7 @@ class AddressBehavior(VCardBehavior):
         obj.isNative = True
         # vCard 2.1's ADR components aren't lists: a comma is part of the text.
         split = splitComponents if isVCard21(obj) else splitFields
-        obj.value = _structured(Address, split(obj.value))
+        obj.value = _structured(Address, split(obj.value), _componentLimit(obj))
         return obj
 
     @staticmethod
