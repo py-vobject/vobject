@@ -323,6 +323,18 @@ vobject 1.0.0 (unreleased)
   observance is now a transition.  These RDATEs were read as text, so only
   the first value was kept (0.9.10 and earlier), or, since unescaped commas
   stopped splitting text values (#128), the whole line failed to parse.
+* RFC9554 extends vCard 4.0's N and ADR structured properties with
+  additional fields.  For vCard 2.1 and vCard 3.0, vobject will now
+  read any extra components into their `extra` attribute, and
+  `serialize()` will ignore them unless both the `conform` and
+  `validate` flags are false.  For vCard 4.0, if there are additional
+  components up to the new RFC9554 limits, they are read into the new
+  attributes.  Components beyond the new limits behave the same as for
+  2.1/3.0.  When reading with `validate` enabled, incorrect component
+  counts generate a warning, as does writing with `conform` enabled.
+  This is mostly of interest in processing Google vCard 3.0 exports,
+  which have a complete formatted address as the 8th component of an
+  ADR.
 
 
 vobject 0.9.10 released

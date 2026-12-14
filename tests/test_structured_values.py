@@ -1,5 +1,7 @@
 """N and ADR: RFC 9554's extra components, and components beyond those (step 4b)."""
 
+import re
+
 import pytest
 
 import vobject
@@ -85,22 +87,45 @@ def test_extra_components_kept():
     card = _card("N:a;b;c;d;e;f;g;h,i;j")
     assert card.n.value.generation == "g"
     assert card.n.value.extra == [["h", "i"], "j"]
-    assert _lines(card, "N", validate=False) == ["N:a;b;c;d;e;f;g;h,i;j"]
+    assert _lines(card, "N", validate=False, conform=False) == ["N:a;b;c;d;e;f;g;h,i;j"]
     with pytest.raises(ValidateError, match="N has 9 components, but vCard 4.0 allows at most 7"):
-        card.serialize()
+        card.serialize(conform=False)
+    assert _lines(card, "N") == ["N:a;b;c;d;e;f;g"]  # conform leaves them out
+    assert card.n.value.extra == [["h", "i"], "j"]
+
+
+@pytest.mark.parametrize(
+    "room,written",
+    [
+        ("", "ADR:;;1 Main St;Sydney;;;"),  # no RFC 9554 component: RFC 6350's 7
+        ("4B", "ADR:;;1 Main St;Sydney;;;;4B" + ";" * 10),  # RFC 9554's 18
+    ],
+)
+def test_4_0_conform_leaves_out_components_past_18(room, written, caplog):
+    adr = "ADR:" + ";".join(["", "", "1 Main St", "Sydney", "", "", "", room] + [""] * 10 + ["nineteenth"])
+    card = _card(adr)
+    with caplog.at_level("WARNING", logger="vobject.vcard"):
+        assert _all_lines(card) == [written]
+    assert "Leaving out ADR's 1 component(s) beyond the 18 vCard 4.0 allows (line 4)" in caplog.text
+    assert card.adr.value.extra == ["nineteenth"]
 
 
 @pytest.mark.parametrize("version", ["3.0", "2.1"])
 @pytest.mark.parametrize("line", [N_SURNAME2, ADR_9554])
 def test_older_versions_keep_and_report(version, line):
-    """Extra components aren't dropped: validation reports them; validate=False writes them."""
+    """
+    Extra components are kept when reading: validation reports them;
+    validate=False writes them.  (Conforming leaves them out: see below.)
+    """
     card = _card(line, version=version)
     name = line.split(":")[0]
-    assert _lines(card, name, validate=False) == [line]
+    assert _lines(card, name, validate=False, conform=False) == [line]
     with pytest.raises(ValidateError, match=f"{name} has .* components, but vCard {version} allows at most"):
-        card.serialize()
+        card.serialize(conform=False)
     with pytest.raises(ValidateError):
         _card(line, version=version).behavior.validate(_card(line, version=version), raiseException=True)
+    limit = {"N": 5, "ADR": 7}[name]
+    assert _lines(_card(line, version=version), name) == [";".join(line.split(";")[:limit])]
 
 
 @pytest.mark.parametrize(
@@ -116,9 +141,109 @@ def test_empty_trailing_components_dropped(line, written):
 def test_2_1_extra_components_are_text():
     """vCard 2.1 components aren't lists: a comma is part of the text, extras too."""
     card = _card("N:a;b;c;d;e;f,g", version="2.1")
-    assert card.n.value.secondary_surname == "f,g"
-    assert _lines(card, "N", validate=False) == ["N:a;b;c;d;e;f,g;"]  # padded, as short values are
+    assert card.n.value.extra == ["f,g"]
+    assert _lines(card, "N", validate=False, conform=False) == ["N:a;b;c;d;e;f,g"]
 
 
 def test_address_repr():
     assert repr(Address(street="1 Main St", city="Town")) == "<Address: 1 Main St\nTown,  >"
+
+
+# --- components beyond vCard 2.1's and 3.0's (e.g. Google Contacts' ADR) ----
+
+GOOGLE_ADR = r"item1.ADR;TYPE=WORK:;;1 Main St;Sydney;NSW;2000;Australia;1 Main St\nSydney NSW 2000"
+
+
+def _all_lines(card, **kwargs):
+    text = card.serialize(**kwargs).replace("\r\n ", "").replace("=\r\n", "")
+    return [line for line in text.split("\r\n") if "ADR" in line or "LABEL" in line]
+
+
+GOOGLE_ADR_7 = "item1.ADR;TYPE=WORK:;;1 Main St;Sydney;NSW;2000;Australia"
+
+
+@pytest.mark.parametrize("version", ["3.0", "2.1"])
+def test_older_versions_extra_components_are_extra(version):
+    """In 2.1 and 3.0 an eighth ADR component isn't RFC 9554's room: it's an extra."""
+    adr = _card(GOOGLE_ADR, version=version).adr.value
+    assert adr.country == "Australia" and adr.room == ""
+    assert adr.extra == ["1 Main St\nSydney NSW 2000"]
+    assert adr.componentCount() == 8
+    name = _card("N:a;b;c;d;e;f", version=version).n.value
+    assert name.secondary_surname == "" and name.extra == ["f"]
+
+
+def test_4_0_eighth_component_is_room():
+    adr = _card(GOOGLE_ADR).adr.value
+    assert adr.room == "1 Main St\nSydney NSW 2000" and adr.extra == []
+    assert _all_lines(_card(GOOGLE_ADR)) == [GOOGLE_ADR + ";" * 10]  # RFC 9554: all 18
+
+
+@pytest.mark.parametrize("version", ["3.0", "2.1"])
+def test_reading_strictly_reports_extra_components(version):
+    card = f"BEGIN:VCARD\r\nVERSION:{version}\r\nFN:x\r\nN:x;;;;\r\n{GOOGLE_ADR}\r\nEND:VCARD\r\n"
+    with pytest.raises(ValidateError, match=f"ADR has 8 components, but vCard {version} allows at most 7"):
+        vobject.readOne(card, validate=True)
+    assert vobject.readOne(card).adr.value.extra  # read leniently by default
+
+
+@pytest.mark.parametrize(
+    "line,error",
+    [
+        (GOOGLE_ADR, "ADR has 8 components, but vCard 4.0 allows 7 (RFC 6350) or 18 (RFC 9554)"),
+        ("N:a;b;c;d;e;f", "N has 6 components, but vCard 4.0 allows 5 (RFC 6350) or 7 (RFC 9554)"),
+        (
+            "ADR:" + ";".join(["", "", "st", "city"] + [""] * 14 + ["N"]),
+            "ADR has 19 components, but vCard 4.0 allows at most 18",
+        ),
+        ("ADR:;;st;city;;;;;", None),  # empty trailing components
+        ("ADR:;;st;city", None),  # fewer than 7: common, and read
+        (ADR_9554, None),
+        (N_SURNAME2, None),
+    ],
+)
+def test_4_0_reading_strictly(line, error):
+    card = f"BEGIN:VCARD\r\nVERSION:4.0\r\nFN:x\r\n{line}\r\nEND:VCARD\r\n"
+    if error is None:
+        vobject.readOne(card, validate=True)
+    else:
+        with pytest.raises(ValidateError, match=re.escape(error)):
+            vobject.readOne(card, validate=True)
+    vobject.readOne(card).serialize(validate=False)  # read leniently by default
+
+
+@pytest.mark.parametrize("version", ["3.0", "2.1"])
+def test_conform_leaves_out_extra_components(version, caplog):
+    """No known reader uses them, nor a LABEL (Google, Apple, Thunderbird): left out, with a warning."""
+    card = _card(GOOGLE_ADR, version=version)
+    with caplog.at_level("WARNING", logger="vobject.vcard"):
+        assert _all_lines(card) == [GOOGLE_ADR_7]
+    assert f"Leaving out ADR's 1 component(s) beyond the 7 vCard {version} allows (line 4)" in caplog.text
+    assert "label" not in card.contents
+    vobject.readOne(card.serialize(), validate=True)  # valid
+
+
+def test_conform_leaves_out_extra_n_components(caplog):
+    card = _card("N:a;b;c;d;e;f;g", version="3.0")
+    with caplog.at_level("WARNING", logger="vobject.vcard"):
+        assert _lines(card, "N") == ["N:a;b;c;d;e"]
+    assert "Leaving out N's 2 component(s) beyond the 5 vCard 3.0 allows" in caplog.text
+
+
+def test_no_warning_without_extra_components(caplog):
+    with caplog.at_level("WARNING", logger="vobject.vcard"):
+        _card("ADR:;;st;city;;;;;", "N:a;b;;;", version="3.0").serialize()
+    assert "Leaving out" not in caplog.text
+
+
+def test_extra_components_written_without_validating():
+    """validate=False writes them as read, e.g. for Thunderbird, which shows them."""
+    assert _all_lines(_card(GOOGLE_ADR, version="3.0"), validate=False, conform=False) == [GOOGLE_ADR]
+
+
+def test_extra_components_round_trip_in_memory():
+    """Writing (either way) doesn't change the value: the extras come back the same."""
+    card = _card(GOOGLE_ADR, version="3.0")
+    for kwargs in ({}, {"validate": False, "conform": False}):
+        card.serialize(**kwargs)
+        assert card.adr.value.extra == ["1 Main St\nSydney NSW 2000"] and card.adr.value.room == ""
