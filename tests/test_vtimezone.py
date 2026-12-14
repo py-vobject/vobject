@@ -4,6 +4,7 @@ import zoneinfo
 
 import dateutil.rrule
 import pytest
+import pytz
 
 import vobject
 
@@ -50,6 +51,8 @@ def _stored_vtimezone_tzinfo(serialized):
         ("America/Chicago", "19950715T120000", -5),
         # 2000-2006 rules also give -6 here; the extended range must not break it
         ("America/Chicago", "19951030T120000", -6),
+        # Lisbon left +01 for +00 on 1976-09-26 without a DST transition
+        ("Europe/Lisbon", "19770115T120000", 0),
         # southern hemisphere: daylight time already in effect on January 1
         ("Australia/Sydney", "19900301T120000", 11),
         ("Australia/Sydney", "19900601T120000", 10),
@@ -84,6 +87,60 @@ def test_generated_vtimezone_default_range_output_unchanged():
     serialized = vobject.readOne(_tzid_only_event("America/Chicago", "20260715T120000")).serialize()
     default = vobject.icalendar.TimezoneComponent(tzinfo=vobject.icalendar.getTzid("America/Chicago")).serialize()
     assert default in serialized
+
+
+@pytest.mark.parametrize("make_tzinfo", [zoneinfo.ZoneInfo, pytz.timezone], ids=["zoneinfo", "pytz"])
+@pytest.mark.parametrize(
+    "tzid, local, offset_hours",
+    [
+        # Moscow moved to +04 all year on 2011-03-27, and back to +03 on 2014-10-26
+        ("Europe/Moscow", datetime.datetime(2011, 3, 27, 1), 3),
+        ("Europe/Moscow", datetime.datetime(2011, 3, 27, 4), 4),
+        ("Europe/Moscow", datetime.datetime(2011, 7, 1, 12), 4),
+        ("Europe/Moscow", datetime.datetime(2014, 12, 1, 12), 3),
+        # Pyongyang used +0830 from 2015-08-15 to 2018-05-05
+        ("Asia/Pyongyang", datetime.datetime(2015, 10, 1, 12), 8.5),
+        ("Asia/Pyongyang", datetime.datetime(2018, 7, 1, 12), 9),
+        # two changes in one year: Catamarca used -04 from 2004-06-01 to 2004-06-20
+        ("America/Argentina/Catamarca", datetime.datetime(2004, 5, 31, 12), -3),
+        ("America/Argentina/Catamarca", datetime.datetime(2004, 6, 10, 12), -4),
+        ("America/Argentina/Catamarca", datetime.datetime(2004, 7, 1, 12), -3),
+    ],
+)
+def test_vtimezone_offset_change_without_dst(tzid, local, offset_hours, make_tzinfo):
+    """
+    A change of UTC offset with no DST transition is kept in the VTIMEZONE.
+    """
+    serialized = vobject.icalendar.TimezoneComponent(tzinfo=make_tzinfo(tzid)).serialize()
+    tzinfo = vobject.icalendar.TimezoneComponent.gettzinfo(vobject.readOne(serialized))
+    assert local.replace(tzinfo=tzinfo).utcoffset() == datetime.timedelta(hours=offset_hours)
+
+
+def test_vtimezone_december_dst_start_is_not_standard_time():
+    """
+    DST that started in December, as in Perth on 2006-12-03, isn't written as standard time.
+    """
+    vtimezone = vobject.icalendar.TimezoneComponent(tzinfo=zoneinfo.ZoneInfo("Australia/Perth"))
+    assert "AWDT" not in [standard.tzname.value for standard in vtimezone.standard_list]
+
+
+@pytest.mark.parametrize(
+    "tzid, start, end, local, offset_hours",
+    [
+        # midnight on 1906-01-01 doesn't exist in Kolkata, which moved to +0530
+        ("Asia/Kolkata", 1900, 1910, datetime.datetime(1909, 6, 1, 12), 5.5),
+        # midnight on 1944-01-01 happened twice in Phoenix, when war time ended
+        ("America/Phoenix", 1940, 1950, datetime.datetime(1948, 6, 1, 12), -7),
+    ],
+)
+def test_vtimezone_pytz_invalid_new_year(tzid, start, end, local, offset_hours):
+    """
+    A pytz zone whose New Year's midnight is ambiguous or doesn't exist still gets a VTIMEZONE.
+    """
+    component = vobject.icalendar.TimezoneComponent()
+    component.settzinfo(pytz.timezone(tzid), start, end)
+    tzinfo = vobject.icalendar.TimezoneComponent.gettzinfo(vobject.readOne(component.serialize()))
+    assert local.replace(tzinfo=tzinfo).utcoffset() == datetime.timedelta(hours=offset_hours)
 
 
 def test_vtimezone_years():
