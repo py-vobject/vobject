@@ -239,6 +239,31 @@ def test_kept_values_and_parameters():
     assert re.fullmatch(rb"[a-z]\\, [a-z]\\n[a-z]", note)
 
 
+@pytest.mark.parametrize(
+    "line,prefix",
+    [
+        (b"URL:http\\://www.example.com/jane", b"URL:http\\://"),  # Google Contacts
+        (b"URL:https://www.example.com/jane", b"URL:https://"),
+        (b"UID:urn\\:uuid\\:jane-doe", b"UID:urn\\:uuid\\:"),
+    ],
+)
+def test_uri_scheme_kept(line, prefix):
+    out, _report = _anonymize(_card(line, version="3.0"))
+    new = _line(out, line.split(b":", 1)[0])
+    assert new.startswith(prefix) and b"jane" not in new and b"example" not in new
+    assert len(new) == len(line)
+
+
+def test_google_categories_kept():
+    data = _card(b"CATEGORIES:myContacts,starred,Family\\,Friends,Work", version="3.0")
+    out, _report = _anonymize(data)
+    new = _line(out, b"CATEGORIES")
+    assert new.startswith(b"CATEGORIES:myContacts,starred,")
+    rest = new[len(b"CATEGORIES:myContacts,starred,") :]
+    assert re.fullmatch(rb"[A-Za-z]{6}\\,[A-Za-z]{7},[A-Za-z]{4}", rest)
+    assert b"Family" not in rest and b"Work" not in rest
+
+
 def test_keep_option():
     data = _card(b"NOTE;X-SECRET=hidden:Exactly this", b"TITLE:Boss")
     out, report = _anonymize(data, keep=["note"])

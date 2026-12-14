@@ -29,11 +29,14 @@ How values are replaced:
 - Dates and date-times, in any property (BDAY, REV, CREATED, X-ABDATE, ...)
   become random valid ones in the same format; Apple's year 1604 ("no
   year") is kept.  GEO coordinates become random ones in range.
-- URIs keep their scheme (tel:, mailto:, http:, ...); base64 data (PHOTO,
-  LOGO, ...) becomes random base64 of the same length.
+- URIs keep their scheme (tel:, mailto:, http:, ..., also with an escaped
+  colon, http\\:); base64 data (PHOTO, LOGO, ...) becomes random base64 of
+  the same length.
 - VERSION, PRODID, KIND and other non-personal values are kept, as are
   structural parameters (TYPE, PREF, ENCODING, CHARSET, VALUE, ...).
-  Free-text parameters (SORT-AS, LABEL, X-...) are replaced.
+  Free-text parameters (SORT-AS, LABEL, X-...) are replaced.  In
+  CATEGORIES, Google Contacts' system groups (myContacts, starred) are
+  kept; other categories are replaced.
 
 What isn't hidden: the length of every word, its case and script, all
 punctuation and formatting (so a phone number's or address's format can
@@ -75,6 +78,8 @@ KEEP_PROPERTIES = {
     "X-SHARED-PHOTO-DISPLAY-PREF",
     "X-IMAGETYPE",
 }
+# CATEGORIES values that aren't personal: Google Contacts' system groups.
+KEEP_CATEGORIES = {"mycontacts", "starred"}
 DATE_PROPERTIES = {"BDAY", "ANNIVERSARY", "DEATHDATE", "X-ANNIVERSARY"}
 BINARY_PROPERTIES = {"PHOTO", "LOGO", "SOUND", "KEY"}
 
@@ -104,7 +109,8 @@ KEEP_PARAMETERS = {
 QUOTED_PRINTABLE = b"QUOTED-PRINTABLE"
 LINE_ENDING_RE = re.compile(rb"(\r\n|\r|\n)")
 UUID_RE = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
-SCHEME_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):")
+# The colon may be escaped (http\\://...), as Google Contacts writes URLs.
+SCHEME_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)\\?:")
 # URI schemes kept as they are (others are replaced like any text, since
 # "Note:" at the start of a value isn't a scheme).
 SCHEMES = {
@@ -317,7 +323,7 @@ class Anonymizer:
                 if match.group(1).lower() == "geo":
                     return prefix + self.replace_geo(text)
                 if match.group(1).lower() == "urn":  # keep the namespace too: urn:uuid:
-                    namespace = re.match(r"[A-Za-z0-9-]+:", text)
+                    namespace = re.match(r"[A-Za-z0-9-]+\\?:", text)
                     if namespace:
                         prefix, text = prefix + namespace.group(0), text[namespace.end() :]
         out = []
@@ -426,6 +432,11 @@ class Anonymizer:
         if name == "GENDER":
             sex, semicolon, identity = text.partition(";")
             return sex + semicolon + self.replace_text(identity, charset)
+        if name == "CATEGORIES":  # keep Google's system groups; replace the rest
+            return ",".join(
+                category if category.lower() in KEEP_CATEGORIES else self.replace_text(category, charset)
+                for category in re.split(r"(?<!\\),", text)
+            )
         if name == "CLIENTPIDMAP":
             number, semicolon, uri = text.partition(";")
             return number + semicolon + self.replace_uuids_and_text(uri, charset, keep_scheme=True)
