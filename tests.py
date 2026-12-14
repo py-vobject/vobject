@@ -1183,6 +1183,31 @@ class TestIcalendar(unittest.TestCase):
             ['abcd', 'efgh']
         )
 
+    def test_stringToTextValues_trailing_backslash(self):
+        """
+        A lone backslash at the end of a value is kept as it is (#250).
+        """
+        self.assertEqual(stringToTextValues('abc\\'), ['abc\\'])
+        self.assertEqual(stringToTextValues('a,b\\'), ['a', 'b\\'])
+        self.assertEqual(stringToTextValues('\\'), ['\\'])
+        self.assertEqual(stringToTextValues('a\\\\'), ['a\\'])
+        self.assertEqual(stringToTextValues('a\\\\\\'), ['a\\\\'])
+        self.assertEqual(stringToTextValues('a;b\\', listSeparator=';'), ['a', 'b\\'])
+
+    def test_trailing_backslash_in_text_property(self):
+        """
+        A text value ending in a lone backslash doesn't gain "eof" (#250).
+        """
+        cal = base.readOne(
+            'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:C:\\\r\n'
+            'CATEGORIES:a,b\\\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n'
+        )
+        self.assertEqual(cal.vevent.summary.value, 'C:\\')
+        self.assertEqual(cal.vevent.categories.value, ['a', 'b\\'])
+        self.assertTrue('SUMMARY:C:\\\\\r\n' in cal.serialize())
+        card = base.readOne('BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\\\r\nEND:VCARD\r\n')
+        self.assertEqual(card.fn.value, 'x\\')
+
     def test_stringToPeriod(self):
         """
         Test datetime strings
