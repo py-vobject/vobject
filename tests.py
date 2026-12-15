@@ -713,6 +713,30 @@ class TestVobject(unittest.TestCase):
             event.attendee.params['CN'] = [value]
             self.assertRaises(VObjectError, cal.serialize)
 
+    def test_line_break_in_name_raises(self):
+        """
+        A line break in a name, group or parameter name set from code can't
+        be written: it would break the line, and let the name add
+        properties of its own.
+        """
+        token = u"X-A\r\nX-INJECTED:1\r\nX-B"
+        for field in ("name", "group", "parameter name", "parameter"):
+            card = base.readOne(u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\r\nN:x;;;;\r\nEND:VCARD\r\n")
+            line = card.fn
+            if field == "name":
+                line.name = token
+            elif field == "group":
+                line.group = token
+            elif field == "parameter name":
+                line.params[token] = [u"v"]
+            else:
+                line.singletonparams.append(token)
+            self.assertRaises(VObjectError, card.serialize)
+
+        card = base.readOne(u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\r\nN:x;;;;\r\nEND:VCARD\r\n")
+        card.group = token
+        self.assertRaises(VObjectError, card.serialize)
+
     def test_fold_one_line_counts_bytes(self):
         """
         A line under 75 characters but over 75 octets must still be folded
