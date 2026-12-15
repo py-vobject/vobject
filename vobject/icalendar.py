@@ -537,6 +537,9 @@ class RecurringComponent(Component):
                         return None
 
                 if name in DATENAMES:
+                    if not line.value:
+                        # an empty RDATE or EXDATE adds nothing
+                        continue
                     if type(line.value[0]) == datetime.datetime:
                         for dt in line.value:
                             # Match DTSTART's time zone handling, as UNTIL

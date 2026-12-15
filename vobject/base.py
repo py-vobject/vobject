@@ -1046,6 +1046,18 @@ def textLineToContentLine(text, n=None):
                                                'lineNumber': n})
 
 
+def checkName(name, kind):
+    """
+    Return name; raise VObjectError if it contains a line break.
+
+    A line break in a name set from code would break the line, and let the
+    name add properties of its own.
+    """
+    if "\n" in name or "\r" in name:
+        raise VObjectError("Line breaks aren't allowed in a {0}: {1!r}".format(kind, name))
+    return name
+
+
 def dquoteEscape(param):
     """
     Return param, or "param" if ',' or ';' or ':' is in param.
@@ -1124,9 +1136,9 @@ def defaultSerialize(obj, buf, lineLength):
         if obj.group is None:
             groupString = ''
         else:
-            groupString = obj.group + '.'
+            groupString = checkName(obj.group, "group") + '.'
         if obj.useBegin:
-            foldOneLine(outbuf, "{0}BEGIN:{1}".format(groupString, obj.name),
+            foldOneLine(outbuf, "{0}BEGIN:{1}".format(groupString, checkName(obj.name, "name")),
                         lineLength)
         for child in obj.getSortedChildren():
             # validate is recursive, we only need to validate once
@@ -1143,15 +1155,17 @@ def defaultSerialize(obj, buf, lineLength):
         s = six.StringIO()
 
         if obj.group is not None:
-            s.write(obj.group + '.')
-        s.write(str_(obj.name.upper()))
+            s.write(checkName(obj.group, "group") + '.')
+        s.write(str_(checkName(obj.name, "name").upper()))
         for param in obj.singletonparams:
+            checkName(param, "parameter")
             try:
                 s.write(";{0}".format(param))
             except (UnicodeDecodeError, UnicodeEncodeError):
                 s.write(";{0}".format(param.encode('utf-8')))
         keys = sorted(obj.params.keys())
         for key in keys:
+            checkName(key, "parameter name")
             paramstr = ','.join(dquoteEscape(p) for p in obj.params[key])
             try:
                 s.write(";{0}={1}".format(key, paramstr))

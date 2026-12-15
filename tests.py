@@ -713,6 +713,30 @@ class TestVobject(unittest.TestCase):
             event.attendee.params['CN'] = [value]
             self.assertRaises(VObjectError, cal.serialize)
 
+    def test_line_break_in_name_raises(self):
+        """
+        A line break in a name, group or parameter name set from code can't
+        be written: it would break the line, and let the name add
+        properties of its own.
+        """
+        token = u"X-A\r\nX-INJECTED:1\r\nX-B"
+        for field in ("name", "group", "parameter name", "parameter"):
+            card = base.readOne(u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\r\nN:x;;;;\r\nEND:VCARD\r\n")
+            line = card.fn
+            if field == "name":
+                line.name = token
+            elif field == "group":
+                line.group = token
+            elif field == "parameter name":
+                line.params[token] = [u"v"]
+            else:
+                line.singletonparams.append(token)
+            self.assertRaises(VObjectError, card.serialize)
+
+        card = base.readOne(u"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:x\r\nN:x;;;;\r\nEND:VCARD\r\n")
+        card.group = token
+        self.assertRaises(VObjectError, card.serialize)
+
     def test_fold_one_line_counts_bytes(self):
         """
         A line under 75 characters but over 75 octets must still be folded
@@ -1797,6 +1821,25 @@ class TestIcalendar(unittest.TestCase):
         )
         occurrences = list(base.readOne(raw).vevent.getrruleset())
         self.assertEqual(occurrences, [datetime.datetime(2026, 1, d) for d in (5, 6, 10)])
+
+    def test_recurrence_empty_rdate_and_exdate(self):
+        """
+        An empty RDATE or EXDATE line adds nothing.  It used to make
+        getrruleset() raise IndexError.
+        """
+        for name in (u"RDATE", u"EXDATE"):
+            raw = (
+                u"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\n"
+                u"BEGIN:VEVENT\r\nUID:test\r\nDTSTAMP:20260101T000000Z\r\n"
+                u"DTSTART:20260101T090000\r\nRRULE:FREQ=DAILY;COUNT=2\r\n"
+                + name + u":\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            )
+            event = base.readOne(raw).vevent
+            self.assertEqual(
+                list(event.getrruleset()),
+                [datetime.datetime(2026, 1, 1, 9), datetime.datetime(2026, 1, 2, 9)],
+                name,
+            )
 
     def test_recurrence_datetime_exdate_with_other_time_zone(self):
         """
