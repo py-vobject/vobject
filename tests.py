@@ -1798,6 +1798,25 @@ class TestIcalendar(unittest.TestCase):
         occurrences = list(base.readOne(raw).vevent.getrruleset())
         self.assertEqual(occurrences, [datetime.datetime(2026, 1, d) for d in (5, 6, 10)])
 
+    def test_recurrence_empty_rdate_and_exdate(self):
+        """
+        An empty RDATE or EXDATE line adds nothing.  It used to make
+        getrruleset() raise IndexError.
+        """
+        for name in (u"RDATE", u"EXDATE"):
+            raw = (
+                u"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\n"
+                u"BEGIN:VEVENT\r\nUID:test\r\nDTSTAMP:20260101T000000Z\r\n"
+                u"DTSTART:20260101T090000\r\nRRULE:FREQ=DAILY;COUNT=2\r\n"
+                + name + u":\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            )
+            event = base.readOne(raw).vevent
+            self.assertEqual(
+                list(event.getrruleset()),
+                [datetime.datetime(2026, 1, 1, 9), datetime.datetime(2026, 1, 2, 9)],
+                name,
+            )
+
     def test_recurrence_datetime_exdate_with_other_time_zone(self):
         """
         A DATE-TIME EXDATE is matched to DTSTART's time zone handling, as
