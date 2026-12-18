@@ -264,6 +264,24 @@ def test_google_categories_kept():
     assert b"Family" not in rest and b"Work" not in rest
 
 
+def test_rfc6868_escapes_kept_in_parameters():
+    data = _card(b"ADR;LABEL=\"Main Street 1^nSpringfield ^'Home^' ^^ x^Nz\":;;Main Street 1;;;;", version="4.0")
+    out, _report = _anonymize(data)
+    label = _line(out, b"ADR").split(b"LABEL=")[1].split(b":")[0]
+    assert re.fullmatch(
+        rb'"[A-Za-z]{4} [A-Za-z]{6} \d\^n[A-Za-z]{11} \^\'[A-Za-z]{4}\^\' \^\^ [A-Za-z]\^N[A-Za-z]"', label
+    )
+    assert b"Springfield" not in label
+    card = vobject.readOne(out.decode())
+    assert card.adr.params["LABEL"][0].count("\n") == 1
+
+
+def test_carets_not_escapes_in_property_values():
+    data = _card(b"NOTE:a^nb", version="4.0")
+    out, _report = _anonymize(data)
+    assert re.fullmatch(rb"NOTE:[A-Za-z]\^[A-Za-z]{2}", _line(out, b"NOTE"))
+
+
 def test_keep_option():
     data = _card(b"NOTE;X-SECRET=hidden:Exactly this", b"TITLE:Boss")
     out, report = _anonymize(data, keep=["note"])

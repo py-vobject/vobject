@@ -290,8 +290,12 @@ class Anonymizer:
             self.words[key] = "".join(self.replace_char(char, charset) for char in word)
         return self.words[key]
 
-    def replace_text(self, text, charset, escapes=True):
-        """Replace the letters and digits in text, keeping everything else."""
+    def replace_text(self, text, charset, escapes=True, carets=False):
+        """Replace the letters and digits in text, keeping everything else.
+
+        With carets, RFC 6868's parameter value escapes (^n, ^' and ^^)
+        are kept whole, like backslash escapes.
+        """
         out = []
         word = []
         i = 0
@@ -301,6 +305,12 @@ class Anonymizer:
                 out.append(self.replace_word("".join(word), charset))
                 word = []
                 out.append(text[i : i + 2])  # a backslash escape is structure
+                i += 2
+                continue
+            if carets and char == "^" and text[i + 1 : i + 2] in ("n", "N", "'", "^"):
+                out.append(self.replace_word("".join(word), charset))
+                word = []
+                out.append(text[i : i + 2])  # an RFC 6868 escape is structure
                 i += 2
                 continue
             if unicodedata.category(char)[0] in "LN" or 0xDC80 <= ord(char) <= 0xDCFF:
@@ -408,7 +418,7 @@ class Anonymizer:
             elif upper in KEEP_PARAMETERS:
                 out.append(param)
             else:
-                out.append(name + "=" + self.replace_text(values, "utf-8"))
+                out.append(name + "=" + self.replace_text(values, "utf-8", carets=True))
         return ";".join(out)
 
     def _type(self, value):
