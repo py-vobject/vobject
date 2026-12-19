@@ -124,6 +124,11 @@ More Details
   a DATE-TIME EXDATE or RDATE has a time zone; they're matched as UNTIL is.
 * `getrruleset()` includes the start of every period in an RDATE with
   several PERIOD values; only the first was used (#211, #220).
+* `getrruleset()` no longer raises `ValueError` for some HOURLY, MINUTELY
+  and SECONDLY rules depending on the time of day it runs:
+  `FREQ=HOURLY;INTERVAL=2;BYHOUR=8,10,12` failed at odd hours, and
+  `FREQ=MINUTELY;INTERVAL=15;BYMINUTE=0,15,30,45` unless the minute was a
+  multiple of 15.
 * Setting `rruleset` (`setrruleset()`) no longer raises `TypeError` when a
   rule has an ordinal BYDAY, such as the first Monday of the month
   (`BYDAY=1MO`) or the last Friday (`BYDAY=-1FR`).
