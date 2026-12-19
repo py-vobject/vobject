@@ -555,15 +555,22 @@ class RecurringComponent(Component):
                     # If dtstart has no time zone, `until`
                     # shouldn't get one, either:
                     ignoretz = not isinstance(dtstart, datetime.datetime) or dtstart.tzinfo is None
+                    # Only UNTIL is needed here, so leave out the BY* parts:
+                    # with no dtstart, dateutil checks BYHOUR, BYMINUTE and
+                    # BYSECOND against the current time, and would reject a
+                    # rule like FREQ=HOURLY;INTERVAL=2;BYHOUR=10 at odd hours.
+                    until_value = ";".join(
+                        pair for pair in value.split(";") if pair.split("=")[0].upper() in ("FREQ", "UNTIL")
+                    )
                     try:
-                        until = rrule.rrulestr(value, ignoretz=ignoretz)._until
+                        until = rrule.rrulestr(until_value, ignoretz=ignoretz)._until
                     except ValueError:
                         # WORKAROUND: dateutil<=2.7.2 doesn't set the time zone
                         # of dtstart
                         if ignoretz:
                             raise
                         utc_now = datetime.datetime.now(datetime.timezone.utc)
-                        until = rrule.rrulestr(value, dtstart=utc_now)._until
+                        until = rrule.rrulestr(until_value, dtstart=utc_now)._until
 
                     if (
                         until is not None
