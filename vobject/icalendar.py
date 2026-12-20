@@ -795,17 +795,25 @@ class TextBehavior(behavior.Behavior):
         """
         if line.encoded:
             if encodings.transferEncoding(line) == encodings.BASE64:
-                line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
+                try:
+                    line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
+                except ValueError as exc:  # binascii.Error
+                    if strictReading.get():
+                        raise ValidateError(f"{line.name}: invalid base64", line.lineNumber) from exc
+                    # Keep it encoded, so it's written back as it was read.
+                    logger.warning("%s at line %s: invalid base64, kept as read", line.name, line.lineNumber)
+                    return
             elif isTextValue(line):
                 line.value = stringToTextValues(line.value, listSeparator=None)[0]
             elif isinstance(line.value, str) and "\\" in line.value and _isUriValue(line):
                 # A URI can't contain a backslash (RFC 3986), so one here is
                 # text escaping, as vobject 0.9 wrote a calendar's URL or
                 # SOURCE, or a URL set from code: undo it, unless reading
-                # strictly, which rejects it.
+                # strictly, which rejects it.  A doubled backslash is kept:
+                # it's more likely a Windows path (\\server\share) than escaping.
                 if strictReading.get():
                     raise ValidateError(f"{line.name}: a URI can't contain a backslash", line.lineNumber)
-                line.value = re.sub(r"\\([\\,;])", r"\1", line.value)
+                line.value = re.sub(r"\\([,;])", r"\1", line.value)
             line.encoded = False
 
     @classmethod

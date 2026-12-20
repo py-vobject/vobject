@@ -192,3 +192,22 @@ def test_base64_attach_read_as_bytes(validate):
     cal = vobject.readOne(_event("ATTACH;ENCODING=BASE64;VALUE=BINARY:AQI="), validate=validate)
     assert cal.vevent.attach.value == b"\x01\x02"
     assert "ATTACH;ENCODING=BASE64;VALUE=BINARY:AQI=" in cal.serialize()
+
+
+@pytest.mark.parametrize("name", ["ATTACH", "IMAGE"])
+def test_invalid_base64_kept_unless_strict(name):
+    """Invalid base64 is kept and written back as read; strict reading rejects it."""
+    text = _event(f"{name};ENCODING=BASE64;VALUE=BINARY:AAECA")
+    cal = vobject.readOne(text)
+    assert getattr(cal.vevent, name.lower()).value == "AAECA"
+    assert f"{name};ENCODING=BASE64;VALUE=BINARY:AAECA" in cal.serialize()
+    with pytest.raises(vobject.base.ValidateError, match="invalid base64"):
+        vobject.readOne(text, validate=True)
+
+
+def test_doubled_backslash_in_uri_kept():
+    """A Windows network path isn't a URI, but is read and written back as it was."""
+    path = "\\\\server\\share\\a.doc"
+    cal = vobject.readOne(_event(f"ATTACH:{path}"))
+    assert cal.vevent.attach.value == path
+    assert f"ATTACH:{path}" in cal.serialize()
