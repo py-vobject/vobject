@@ -147,10 +147,10 @@ More Details
   `;`); reading with `validate=True` rejects them.
 * A base64 ATTACH (`ATTACH;ENCODING=BASE64;VALUE=BINARY`) is now read as
   `bytes`, decoded, as IMAGE already was; it was the base64 text.
-* Invalid base64 in an IMAGE no longer stops the whole file being read:
-  the value is kept as read, with a warning, and written back unchanged.
-  Reading with `validate=True` raises `ValidateError` for an invalid
-  IMAGE or ATTACH.
+* Invalid base64 in an iCalendar IMAGE, or in a vCard 2.1 or 3.0 value
+  such as PHOTO, no longer stops the whole file being read: the value is
+  kept as read, with a warning, and written back unchanged.  Reading with
+  `validate=True` raises `ValidateError` for invalid base64.
 * Setting `rruleset` (`setrruleset()`) no longer raises `TypeError` when a
   rule has an ordinal BYDAY, such as the first Monday of the month
   (`BYDAY=1MO`) or the last Friday (`BYDAY=-1FR`).

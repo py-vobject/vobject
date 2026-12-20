@@ -199,3 +199,22 @@ def test_empty_encoding_is_none(version):
     with pytest.raises(ValidateError, match="NOTE has an empty ENCODING; leave it out"):
         card.serialize(conform=False)
     assert _lines(card, "NOTE", conform=False, validate=False) == ["NOTE;ENCODING=:hello"]
+
+
+@pytest.mark.parametrize(
+    "version,params,written",
+    [
+        ("2.1", "ENCODING=BASE64", "ENCODING=BASE64"),
+        ("2.1", "BASE64", "BASE64"),
+        ("3.0", "ENCODING=b", "ENCODING=b"),
+        ("3.0", "BASE64", "ENCODING=b"),
+    ],
+)
+def test_invalid_base64_kept_unless_strict(version, params, written):
+    """Invalid base64 is kept and written back as read; strict reading rejects it."""
+    text = _vcard(version, f"PHOTO;{params}:AAECA")
+    card = vobject.readOne(text)
+    assert card.photo.value == "AAECA"
+    assert _lines(card, "PHOTO") == [f"PHOTO;{written}:AAECA"]
+    with pytest.raises(ValidateError, match="PHOTO: invalid base64"):
+        vobject.readOne(text, validate=True)
