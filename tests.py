@@ -1545,6 +1545,40 @@ class TestIcalendar(unittest.TestCase):
             datetime.datetime(2024, 3, 29, 9),
         ])
 
+    def test_set_rruleset_keeps_time_parts(self):
+        """
+        BYHOUR, BYMINUTE and BYSECOND are written when setting the rruleset
+        (#268); those dateutil fills in from DTSTART are left out.
+        """
+        cases = [
+            ("FREQ=DAILY;COUNT=4;BYHOUR=9,17", "FREQ=DAILY;COUNT=4;BYHOUR=9,17"),
+            ("FREQ=HOURLY;INTERVAL=3;COUNT=3;BYMINUTE=15",
+             "FREQ=HOURLY;INTERVAL=3;COUNT=3;BYMINUTE=15"),
+            ("FREQ=MINUTELY;COUNT=3;BYSECOND=0,30", "FREQ=MINUTELY;COUNT=3;BYSECOND=0,30"),
+            ("FREQ=WEEKLY;COUNT=4;BYDAY=MO;BYHOUR=8,12;BYMINUTE=30",
+             "FREQ=WEEKLY;COUNT=4;BYHOUR=8,12;BYMINUTE=30"),
+            ("FREQ=DAILY;COUNT=3", "FREQ=DAILY;COUNT=3"),
+            ("FREQ=DAILY;COUNT=3;BYHOUR=10;BYMINUTE=0", "FREQ=DAILY;COUNT=3"),
+            ("FREQ=HOURLY;COUNT=3", "FREQ=HOURLY;COUNT=3"),
+        ]
+        for rule, expected in cases:
+            vevent = icalendar.RecurringComponent(name='VEVENT')
+            vevent.add('dtstart').value = datetime.datetime(2024, 1, 1, 10)
+            vevent.add('rrule').value = rule
+            before = vevent.rruleset
+            vevent.rruleset = before
+            # the parts' order isn't significant, and differs on Python 2.7
+            parts = vevent.rrule.value.split(';')
+            self.assertEqual(parts[0], expected.split(';')[0])
+            self.assertEqual(sorted(parts), sorted(expected.split(';')))
+            self.assertEqual(list(vevent.rruleset), list(before))
+
+        vevent = icalendar.RecurringComponent(name='VEVENT')
+        vevent.add('dtstart').value = datetime.date(2024, 1, 1)
+        vevent.add('rrule').value = "FREQ=DAILY;COUNT=3"
+        vevent.rruleset = vevent.rruleset
+        self.assertEqual(vevent.rrule.value, "FREQ=DAILY;COUNT=3")
+
     def test_recurring_component(self):
         """
         Test recurring events
