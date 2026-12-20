@@ -133,6 +133,13 @@ More Details
   under its canonical name (`America/Chicago`) on macOS too.  On a
   case-insensitive file system it kept the name as written, so it was
   written back that way.
+* A calendar's own CATEGORIES (RFC 7986) is a list, like an event's: it
+  was written back with its commas escaped (`WORK\,HOLIDAY`, one
+  category), and setting a list raised `AttributeError`.
+* URL, SOURCE, ATTACH, TZURL, IMAGE and CONFERENCE values are URIs by
+  default, so they're no longer backslash-escaped: a calendar's URL or
+  SOURCE with a comma or semicolon was written back as `a=1\,2`, and so
+  was any URL set from code.
 * Setting `rruleset` (`setrruleset()`) no longer raises `TypeError` when a
   rule has an ordinal BYDAY, such as the first Monday of the month
   (`BYDAY=1MO`) or the last Friday (`BYDAY=-1FR`).

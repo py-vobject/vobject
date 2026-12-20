@@ -809,6 +809,15 @@ class VCalendarComponentBehavior(behavior.Behavior):
     isComponent = True
     paramCaretEscaping = True  # RFC 6868 updates RFC 5545
 
+    # Properties whose default value type is URI (RFC 5545, RFC 7986): they
+    # aren't TEXT, so they're never backslash-escaped.
+    valueTypes = {"ATTACH": "uri", "CONFERENCE": "uri", "IMAGE": "uri", "SOURCE": "uri", "TZURL": "uri", "URL": "uri"}
+
+    @classmethod
+    def defaultValueType(cls, line):
+        """The default value type of line's property: "text" unless listed."""
+        return cls.valueTypes.get(line.name.upper(), "text")
+
 
 class RecurringBehavior(VCalendarComponentBehavior):
     """
@@ -1209,6 +1218,7 @@ class VCalendar2_0(VCalendarComponentBehavior):
         "METHOD": (0, 1, None),
         "VERSION": (0, 1, None),  # required, but auto-generated
         "PRODID": (1, 1, None),
+        "CATEGORIES": (0, None, None),  # RFC 7986
         "VTIMEZONE": (0, None, None),
         "VEVENT": (0, None, None),
         "VTODO": (0, None, None),

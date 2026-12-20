@@ -1,0 +1,67 @@
+"""RFC 7986 calendar-level properties, and URI values, survive a round trip."""
+
+import datetime
+
+import vobject
+
+CALENDAR = (
+    "BEGIN:VCALENDAR\r\n"
+    "VERSION:2.0\r\n"
+    "PRODID:-//vobject//tests//EN\r\n"
+    "CATEGORIES:WORK,HOLIDAY\r\n"
+    "URL:http://example.com/c?a=1,2;b=3\r\n"
+    "SOURCE:http://example.com/s?a=1,2\r\n"
+    "NAME:Holidays\\, 2026\r\n"
+    "BEGIN:VEVENT\r\n"
+    "UID:1\r\n"
+    "DTSTAMP:20260101T000000Z\r\n"
+    "DTSTART:20260105T090000Z\r\n"
+    "URL:http://example.com/e?a=1,2\r\n"
+    "ATTACH:http://example.com/a?x=1,2\r\n"
+    "END:VEVENT\r\n"
+    "END:VCALENDAR\r\n"
+)
+
+
+def _lines(text, *names):
+    return [line for line in text.split("\r\n") if line.split(":")[0].split(";")[0] in names]
+
+
+def test_calendar_categories_are_a_list():
+    cal = vobject.readOne(CALENDAR)
+    assert cal.categories.value == ["WORK", "HOLIDAY"]
+    assert _lines(cal.serialize(), "CATEGORIES") == ["CATEGORIES:WORK,HOLIDAY"]
+
+
+def test_uris_are_not_escaped():
+    cal = vobject.readOne(CALENDAR)
+    assert cal.url.value == "http://example.com/c?a=1,2;b=3"
+    out = cal.serialize()
+    assert _lines(out, "URL", "SOURCE", "ATTACH") == [
+        "SOURCE:http://example.com/s?a=1,2",
+        "URL:http://example.com/c?a=1,2;b=3",
+        "ATTACH:http://example.com/a?x=1,2",
+        "URL:http://example.com/e?a=1,2",
+    ]
+    vobject.readOne(out, validate=True)
+
+
+def test_text_still_escaped():
+    cal = vobject.readOne(CALENDAR)
+    assert cal.contents["name"][0].value == "Holidays, 2026"
+    assert _lines(cal.serialize(), "NAME") == ["NAME:Holidays\\, 2026"]
+
+
+def test_set_from_code():
+    cal = vobject.iCalendar()
+    cal.add("categories").value = ["A", "B"]
+    cal.add("url").value = "http://example.com/c?a=1,2"
+    event = cal.add("vevent")
+    event.add("uid").value = "1"
+    event.add("dtstart").value = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+    event.add("url").value = "http://example.com/e?a=1,2"
+    assert _lines(cal.serialize(), "CATEGORIES", "URL") == [
+        "CATEGORIES:A,B",
+        "URL:http://example.com/c?a=1,2",
+        "URL:http://example.com/e?a=1,2",
+    ]
