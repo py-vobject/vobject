@@ -768,7 +768,18 @@ class RecurringComponent(Component):
                     if rule._byweekno is not None:
                         values['BYWEEKNO'] = [str(n) for n in rule._byweekno]
 
-                    # byhour, byminute, bysecond are always ignored for now
+                    # dateutil sets byhour, byminute and bysecond to dtstart's
+                    # when they're not given and freq is coarser; leave those out
+                    for key, byvalues, freq, default in (
+                            ('BYHOUR', rule._byhour, rrule.HOURLY,
+                             rule._dtstart.hour),
+                            ('BYMINUTE', rule._byminute, rrule.MINUTELY,
+                             rule._dtstart.minute),
+                            ('BYSECOND', rule._bysecond, rrule.SECONDLY,
+                             rule._dtstart.second)):
+                        if byvalues and not (rule._freq < freq and
+                                             set(byvalues) == set([default])):
+                            values[key] = [str(n) for n in sorted(byvalues)]
 
                     for key, paramvals in values.items():
                         buf.write(';')
