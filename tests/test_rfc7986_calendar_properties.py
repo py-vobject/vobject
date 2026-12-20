@@ -80,3 +80,19 @@ def test_escaped_uris_written_by_older_versions():
         "SOURCE:http://example.com/s?a=1,2",
         "URL:http://example.com/c?a=1,2;b=3",
     ]
+
+
+def test_string_is_one_value():
+    """A string set from code is one category (or resource), not its letters."""
+    cal = vobject.iCalendar()
+    cal.add("categories").value = "Work"
+    event = cal.add("vevent")
+    event.add("uid").value = "1"
+    event.add("dtstart").value = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+    event.add("categories").value = "Home,Garden"
+    event.add("resources").value = "Room 1"
+    out = cal.serialize()
+    assert _lines(out, "CATEGORIES", "RESOURCES") == ["CATEGORIES:Work", "CATEGORIES:Home\\,Garden", "RESOURCES:Room 1"]
+    cal = vobject.readOne(out)
+    assert cal.categories.value == ["Work"]
+    assert cal.vevent.categories.value == ["Home,Garden"]

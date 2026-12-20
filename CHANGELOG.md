@@ -136,6 +136,9 @@ More Details
 * A calendar's own CATEGORIES (RFC 7986) is a list, like an event's: it
   was written back with its commas escaped (`WORK\,HOLIDAY`, one
   category), and setting a list raised `AttributeError`.
+* Setting CATEGORIES or RESOURCES to a single string writes it as one
+  value: `"Work"` was written as `CATEGORIES:W,o,r,k`.  A string with a
+  comma is one value too; use a list for several.
 * URL, SOURCE, ATTACH, TZURL, IMAGE and CONFERENCE values are URIs by
   default, so they're no longer backslash-escaped: a calendar's URL or
   SOURCE with a comma or semicolon was written back as `a=1\,2`, and so

@@ -1209,7 +1209,9 @@ class MultiTextBehavior(behavior.Behavior):
         Backslash escape line.value.
         """
         if not line.encoded:
-            line.value = cls.listSeparator.join(backslashEscape(val) for val in line.value)
+            # a single string is one value, not a list of its characters
+            values = [line.value] if isinstance(line.value, str) else line.value
+            line.value = cls.listSeparator.join(backslashEscape(val) for val in values)
             line.encoded = True
 
 
