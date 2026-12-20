@@ -1579,6 +1579,37 @@ class TestIcalendar(unittest.TestCase):
         vevent.rruleset = vevent.rruleset
         self.assertEqual(vevent.rrule.value, "FREQ=DAILY;COUNT=3")
 
+    def test_get_rruleset_whatever_the_time_of_day(self):
+        """
+        getrruleset() used to check BYHOUR and BYMINUTE against the current
+        time when reading UNTIL, so these failed at some times of day (#269).
+        The two-hourly rules are reachable from opposite hours, so without
+        the fix one of them always fails.
+        """
+        utc = tzutc()
+        cases = [
+            ("20260105T080000", "FREQ=HOURLY;INTERVAL=2;BYHOUR=8,10,12;COUNT=3",
+             [datetime.datetime(2026, 1, 5, h) for h in (8, 10, 12)]),
+            ("20260105T090000", "FREQ=HOURLY;INTERVAL=2;BYHOUR=9,11,13;COUNT=3",
+             [datetime.datetime(2026, 1, 5, h) for h in (9, 11, 13)]),
+            ("20260105T080000Z",
+             "FREQ=HOURLY;INTERVAL=2;BYHOUR=8,10,12;UNTIL=20260105T120000Z",
+             [datetime.datetime(2026, 1, 5, h, tzinfo=utc) for h in (8, 10, 12)]),
+            ("20260105T090000Z",
+             "FREQ=HOURLY;INTERVAL=2;BYHOUR=9,11,13;UNTIL=20260105T130000Z",
+             [datetime.datetime(2026, 1, 5, h, tzinfo=utc) for h in (9, 11, 13)]),
+            ("20260105T090000",
+             "FREQ=MINUTELY;INTERVAL=15;BYMINUTE=0,15,30,45;COUNT=4",
+             [datetime.datetime(2026, 1, 5, 9, m) for m in (0, 15, 30, 45)]),
+        ]
+        for dtstart, rule, expected in cases:
+            text = ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//EN\r\n"
+                    "BEGIN:VEVENT\r\nUID:1\r\nDTSTAMP:20260101T000000Z\r\n"
+                    "DTSTART:" + dtstart + "\r\nRRULE:" + rule + "\r\n"
+                    "END:VEVENT\r\nEND:VCALENDAR\r\n")
+            vevent = base.readOne(text).vevent
+            self.assertEqual(list(vevent.getrruleset()), expected)
+
     def test_recurring_component(self):
         """
         Test recurring events
