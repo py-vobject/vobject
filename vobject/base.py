@@ -4,6 +4,7 @@
 
 import codecs
 import contextlib
+import contextvars
 import copy
 import io
 import logging
@@ -1465,6 +1466,11 @@ def readInput(streamOrString):
     return data, False
 
 
+# True while readComponents() decodes a component read with validate=True, so
+# behaviors can reject what lenient reading would repair.
+strictReading = contextvars.ContextVar("strictReading", default=False)
+
+
 def readComponents(
     streamOrString,
     validate=False,
@@ -1546,15 +1552,19 @@ def readComponents(
                     if len(stack) == 1:
                         component = stack.pop()
                         decode(component)
-                        if versionLine is not None:
-                            component.setBehaviorFromVersionLine(versionLine)
-                        else:
-                            behavior = getBehavior(component.name)
-                            if behavior:
-                                component.setBehavior(behavior)
-                        if component.behavior is not None:
-                            decodeCaretParameters(component)
-                            component.behavior.after_read(component)
+                        token = strictReading.set(validate)
+                        try:
+                            if versionLine is not None:
+                                component.setBehaviorFromVersionLine(versionLine)
+                            else:
+                                behavior = getBehavior(component.name)
+                                if behavior:
+                                    component.setBehavior(behavior)
+                            if component.behavior is not None:
+                                decodeCaretParameters(component)
+                                component.behavior.after_read(component)
+                        finally:
+                            strictReading.reset(token)
                         if validate:
                             component.validate(raiseException=True)
                         if transform:

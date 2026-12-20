@@ -154,3 +154,41 @@ def test_escaped_event_url_and_tzurl_written_by_older_versions():
         "URL:http://example.com/e?a=1,2",
         "URL:http://example.com/t?a=1,2",
     ]
+
+
+def _event(line):
+    return (
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//vobject//tests//EN\r\n"
+        "BEGIN:VEVENT\r\nUID:1\r\nDTSTAMP:20260101T000000Z\r\n"
+        f"{line}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        _event("URL:http://example.com/e?a=1\\,2"),
+        _event("ATTACH:http://example.com/a?a=1\\,2"),
+        _event("ATTACH;VALUE=URI:http://example.com/a?a=1\\;2"),
+        _event("IMAGE;VALUE=URI:http://example.com/i?a=1\\,2"),
+        CALENDAR.replace("s?a=1,2", "s?a=1\\,2"),
+    ],
+)
+def test_escaped_uri_rejected_when_strict(text):
+    """A URI can't contain a backslash: strict reading rejects it, lenient reading repairs it."""
+    with pytest.raises(vobject.base.ValidateError, match="a URI can't contain a backslash"):
+        vobject.readOne(text, validate=True)
+    assert "?a=1\\" not in vobject.readOne(text).serialize()
+
+
+def test_text_value_escapes_accepted_when_strict():
+    """VALUE=TEXT on a URL property is text, so its escapes are valid."""
+    cal = vobject.readOne(_event("URL;VALUE=TEXT:a\\,b"), validate=True)
+    assert cal.vevent.url.value == "a,b"
+
+
+@pytest.mark.parametrize("validate", [False, True])
+def test_base64_attach_read_as_bytes(validate):
+    cal = vobject.readOne(_event("ATTACH;ENCODING=BASE64;VALUE=BINARY:AQI="), validate=validate)
+    assert cal.vevent.attach.value == b"\x01\x02"
+    assert "ATTACH;ENCODING=BASE64;VALUE=BINARY:AQI=" in cal.serialize()

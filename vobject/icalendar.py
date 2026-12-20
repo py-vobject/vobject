@@ -44,6 +44,7 @@ from .base import (
     isTextValue,
     logger,
     registerBehavior,
+    strictReading,
 )
 
 # ------------------------------- Constants ------------------------------------
@@ -800,7 +801,10 @@ class TextBehavior(behavior.Behavior):
             elif isinstance(line.value, str) and "\\" in line.value and _isUriValue(line):
                 # A URI can't contain a backslash (RFC 3986), so one here is
                 # text escaping, as vobject 0.9 wrote a calendar's URL or
-                # SOURCE, or a URL set from code: undo it.
+                # SOURCE, or a URL set from code: undo it, unless reading
+                # strictly, which rejects it.
+                if strictReading.get():
+                    raise ValidateError(f"{line.name}: a URI can't contain a backslash", line.lineNumber)
                 line.value = re.sub(r"\\([\\,;])", r"\1", line.value)
             line.encoded = False
 
@@ -2030,8 +2034,8 @@ textList = [
 list(map(lambda x: registerBehavior(TextBehavior, x), textList))
 # URIs (see VCalendarComponentBehavior.valueTypes): not escaped, but given
 # TextBehavior so a value escaped by an older version is unescaped when read.
-# Not ATTACH: its BASE64 values would then be read as bytes.
-list(map(lambda x: registerBehavior(TextBehavior, x), ["URL", "TZURL"]))
+# ATTACH too: a BASE64 attachment is read as bytes, as IMAGE's is.
+list(map(lambda x: registerBehavior(TextBehavior, x), ["ATTACH", "URL", "TZURL"]))
 
 list(map(lambda x: registerBehavior(MultiTextBehavior, x), ["CATEGORIES", "RESOURCES"]))
 registerBehavior(SemicolonMultiTextBehavior, "REQUEST-STATUS")
