@@ -2028,6 +2028,10 @@ textList = [
     "BUSYTYPE",
 ]
 list(map(lambda x: registerBehavior(TextBehavior, x), textList))
+# URIs (see VCalendarComponentBehavior.valueTypes): not escaped, but given
+# TextBehavior so a value escaped by an older version is unescaped when read.
+# Not ATTACH: its BASE64 values would then be read as bytes.
+list(map(lambda x: registerBehavior(TextBehavior, x), ["URL", "TZURL"]))
 
 list(map(lambda x: registerBehavior(MultiTextBehavior, x), ["CATEGORIES", "RESOURCES"]))
 registerBehavior(SemicolonMultiTextBehavior, "REQUEST-STATUS")

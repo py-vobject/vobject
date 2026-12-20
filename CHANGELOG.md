@@ -143,7 +143,7 @@ More Details
   default, so they're no longer backslash-escaped: a calendar's URL or
   SOURCE with a comma or semicolon was written back as `a=1\,2`, and so
   was any URL set from code.  A URI can't contain a backslash, so a
-  calendar's URL or SOURCE escaped that way is unescaped when read.
+  URL, SOURCE or TZURL escaped that way is unescaped when read.
 * Setting `rruleset` (`setrruleset()`) no longer raises `TypeError` when a
   rule has an ordinal BYDAY, such as the first Monday of the month
   (`BYDAY=1MO`) or the last Friday (`BYDAY=-1FR`).

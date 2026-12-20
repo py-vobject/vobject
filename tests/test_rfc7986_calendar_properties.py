@@ -115,3 +115,42 @@ def test_bytes_need_base64(name):
     line.encoding_param = "BASE64"
     line.value_param = "BINARY"
     assert f"{name};ENCODING=BASE64;VALUE=BINARY:AQI=" in cal.serialize()
+
+
+def test_escaped_event_url_and_tzurl_written_by_older_versions():
+    """An event's URL and a VTIMEZONE's TZURL escaped as text are unescaped too."""
+    old = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//vobject//tests//EN\r\n"
+        "BEGIN:VTIMEZONE\r\n"
+        "TZID:Test\r\n"
+        "TZURL:http://example.com/tz?a=1\\,2\r\n"
+        "BEGIN:STANDARD\r\n"
+        "DTSTART:19700101T000000\r\n"
+        "TZOFFSETFROM:+0100\r\n"
+        "TZOFFSETTO:+0100\r\n"
+        "END:STANDARD\r\n"
+        "END:VTIMEZONE\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:1\r\n"
+        "DTSTAMP:20260101T000000Z\r\n"
+        "DTSTART;TZID=Test:20260105T090000\r\n"
+        "URL:http://example.com/e?a=1\\,2\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VTODO\r\n"
+        "UID:2\r\n"
+        "DTSTAMP:20260101T000000Z\r\n"
+        "URL:http://example.com/t?a=1\\,2\r\n"
+        "END:VTODO\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    cal = vobject.readOne(old)
+    assert cal.vevent.url.value == "http://example.com/e?a=1,2"
+    assert cal.vtodo.url.value == "http://example.com/t?a=1,2"
+    assert cal.vtimezone.tzurl.value == "http://example.com/tz?a=1,2"
+    assert _lines(cal.serialize(), "URL", "TZURL") == [
+        "TZURL:http://example.com/tz?a=1,2",
+        "URL:http://example.com/e?a=1,2",
+        "URL:http://example.com/t?a=1,2",
+    ]
