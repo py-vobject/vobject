@@ -768,6 +768,15 @@ class RecurringComponent(Component):
             super().__setattr__(name, value)
 
 
+def _isUriValue(line):
+    """True if line's value type is URI: its VALUE parameter, else the default."""
+    values = line.params.get("VALUE")
+    if values:
+        return str(values[0]).upper() == "URI"
+    default = getattr(getattr(line, "parentBehavior", None), "defaultValueType", None)
+    return default is not None and default(line) == "uri"
+
+
 class TextBehavior(behavior.Behavior):
     """
     Provide backslash escape encoding/decoding for single valued properties.
@@ -788,6 +797,11 @@ class TextBehavior(behavior.Behavior):
                 line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
             elif isTextValue(line):
                 line.value = stringToTextValues(line.value, listSeparator=None)[0]
+            elif isinstance(line.value, str) and "\\" in line.value and _isUriValue(line):
+                # A URI can't contain a backslash (RFC 3986), so one here is
+                # text escaping, as vobject 0.9 wrote a calendar's URL or
+                # SOURCE, or a URL set from code: undo it.
+                line.value = re.sub(r"\\([\\,;])", r"\1", line.value)
             line.encoded = False
 
     @classmethod

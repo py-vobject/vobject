@@ -65,3 +65,18 @@ def test_set_from_code():
         "URL:http://example.com/c?a=1,2",
         "URL:http://example.com/e?a=1,2",
     ]
+
+
+def test_escaped_uris_written_by_older_versions():
+    """
+    vobject 0.9 escaped a calendar's URL and SOURCE as text.  A URI can't
+    contain a backslash, so reading undoes that escaping.
+    """
+    old = CALENDAR.replace("c?a=1,2;b=3", "c?a=1\\,2\\;b=3").replace("s?a=1,2", "s?a=1\\,2")
+    cal = vobject.readOne(old)
+    assert cal.url.value == "http://example.com/c?a=1,2;b=3"
+    assert cal.source.value == "http://example.com/s?a=1,2"
+    assert _lines(cal.serialize(), "URL", "SOURCE")[:2] == [
+        "SOURCE:http://example.com/s?a=1,2",
+        "URL:http://example.com/c?a=1,2;b=3",
+    ]
