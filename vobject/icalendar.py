@@ -813,6 +813,10 @@ class TextBehavior(behavior.Behavior):
             if encodings.transferEncoding(line) == encodings.BASE64:
                 value = line.value if isinstance(line.value, bytes) else line.value.encode("utf-8")
                 line.value = encodings.encodeTransfer(value, encodings.BASE64)
+            elif isinstance(line.value, bytes):
+                raise TypeError(
+                    f"{line.name} value is bytes: set ENCODING=BASE64 and VALUE=BINARY, or give a URI string"
+                )
             elif isTextValue(line):
                 line.value = backslashEscape(line.value)
             line.encoded = True

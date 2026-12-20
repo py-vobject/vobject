@@ -2,6 +2,8 @@
 
 import datetime
 
+import pytest
+
 import vobject
 
 CALENDAR = (
@@ -96,3 +98,20 @@ def test_string_is_one_value():
     cal = vobject.readOne(out)
     assert cal.categories.value == ["Work"]
     assert cal.vevent.categories.value == ["Home,Garden"]
+
+
+@pytest.mark.parametrize("name", ["ATTACH", "IMAGE"])
+def test_bytes_need_base64(name):
+    """Bytes without ENCODING=BASE64 raise, rather than being written as b'...'."""
+    cal = vobject.iCalendar()
+    event = cal.add("vevent")
+    event.add("uid").value = "1"
+    event.add("dtstart").value = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+    line = event.add(name.lower())
+    line.value = b"\x01\x02"
+    with pytest.raises(TypeError, match=name):
+        cal.serialize()
+
+    line.encoding_param = "BASE64"
+    line.value_param = "BINARY"
+    assert f"{name};ENCODING=BASE64;VALUE=BINARY:AQI=" in cal.serialize()
