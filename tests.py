@@ -2921,6 +2921,35 @@ class TestTzidScoping(unittest.TestCase):
         self.assertIsInstance(tz, icalendar.zoneinfo.ZoneInfo)
         self.assertEqual(tz.key, "America/Chicago")
 
+    def test_tzid_fallback_case_insensitive_file_system(self):
+        """
+        On a case-insensitive file system (macOS) ZoneInfo() opens
+        "america/chicago" and keeps that key; getTzid() must still give the
+        canonical name, so TZIDs are written the same on every system.
+        """
+        zoneinfo = icalendar.zoneinfo
+        if zoneinfo is None:
+            self.skipTest("zoneinfo not available")
+        names = set(name.lower() for name in zoneinfo.available_timezones())
+
+        class FakeZone(object):
+            def __init__(self, key):
+                self.key = key
+
+        def case_insensitive(key):
+            # like ZoneInfo on macOS: any spelling opens the file, the key is kept
+            if key.lower() not in names:
+                raise zoneinfo.ZoneInfoNotFoundError(key)
+            return FakeZone(key)
+
+        real = zoneinfo.ZoneInfo
+        zoneinfo.ZoneInfo = case_insensitive
+        try:
+            tz = icalendar.getTzid("america/chicago")
+        finally:
+            zoneinfo.ZoneInfo = real
+        self.assertEqual(tz.key, "America/Chicago")
+
     def test_tzinfo_eq_zoneinfo_and_pytz(self):
         if icalendar.zoneinfo is None:
             self.skipTest("zoneinfo not available")

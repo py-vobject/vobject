@@ -144,18 +144,13 @@ def getTzid(tzid, smart=True):
         _tz = __tzidMap.get(key)
     if smart and key and _tz is None:
         if zoneinfo is not None:
+            # Use the canonical spelling first: on a case-insensitive file
+            # system (macOS) ZoneInfo("america/chicago") would succeed and
+            # keep that key.
+            name = _zoneinfo_lower_map(zoneinfo.TZPATH).get(key.lower(), key)
             try:
-                _tz = zoneinfo.ZoneInfo(key)
-            except zoneinfo.ZoneInfoNotFoundError as e:
-                canonical = _zoneinfo_lower_map(zoneinfo.TZPATH).get(key.lower())
-                if canonical is not None:
-                    try:
-                        _tz = zoneinfo.ZoneInfo(canonical)
-                    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError) as err:
-                        logging.error("Unknown Timezone: %r (%s)", key, err)
-                else:
-                    logging.error("Unknown Timezone: %r (%s)", key, e)
-            except (ValueError, OSError) as e:
+                _tz = zoneinfo.ZoneInfo(name)
+            except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError) as e:
                 logging.error("Unknown Timezone: %r (%s)", key, e)
         else:
             # No zoneinfo (Python 2.7, or 3.6-3.8 without backports.zoneinfo):
