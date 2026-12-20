@@ -129,6 +129,10 @@ More Details
   `FREQ=HOURLY;INTERVAL=2;BYHOUR=8,10,12` failed at odd hours, and
   `FREQ=MINUTELY;INTERVAL=15;BYMINUTE=0,15,30,45` unless the minute was a
   multiple of 15.
+* A TZID in the wrong case, such as `america/chicago`, now gives the zone
+  under its canonical name (`America/Chicago`) on macOS too.  On a
+  case-insensitive file system it kept the name as written, so it was
+  written back that way.
 * Setting `rruleset` (`setrruleset()`) no longer raises `TypeError` when a
   rule has an ordinal BYDAY, such as the first Monday of the month
   (`BYDAY=1MO`) or the last Friday (`BYDAY=-1FR`).
