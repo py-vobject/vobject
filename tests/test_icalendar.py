@@ -249,6 +249,16 @@ def test_recurrence():
     assert dates[-1] == datetime.datetime(2006, 12, 28, 23, 0, tzinfo=dateutil.tz.tzutc())
 
 
+def test_date_until_includes_that_day_for_floating_dtstart():
+    """
+    As in test_recurrence, but DTSTART has no timezone
+    """
+    cal = vobject.base.readOne(recurrence.replace(":20060126T230000Z", ":20060126T230000"))
+    dates = list(cal.vevent.getrruleset())
+    assert dates[0] == datetime.datetime(2006, 1, 26, 23, 0)
+    assert dates[-1] == datetime.datetime(2006, 12, 28, 23, 0)
+
+
 def test_recurring_component():
     """
     Test recurring events

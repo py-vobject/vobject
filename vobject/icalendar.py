@@ -567,16 +567,18 @@ class RecurringComponent(Component):
                         utc_now = datetime.datetime.now(datetime.timezone.utc)
                         until = rrule.rrulestr(until_value, dtstart=utc_now)._until
 
-                    if (
-                        until is not None
-                        and isinstance(dtstart, datetime.datetime)
-                        and (until.tzinfo != dtstart.tzinfo)
-                    ):
+                    if until is not None and isinstance(dtstart, datetime.datetime):
                         # dateutil converts the UNTIL date to a datetime,
                         # check to see if the UNTIL parameter value was a date
                         vals = dict(pair.split("=") for pair in value.upper().split(";"))
                         if len(vals.get("UNTIL", "")) == 8:
                             until = datetime.datetime.combine(until.date(), dtstart.time())
+
+                    if (
+                        until is not None
+                        and isinstance(dtstart, datetime.datetime)
+                        and (until.tzinfo != dtstart.tzinfo)
+                    ):
                         # While RFC2445 says UNTIL MUST be UTC, Chandler allows
                         # floating recurring events, and uses floating UNTIL
                         # values. Also, some odd floating UNTIL but timezoned
