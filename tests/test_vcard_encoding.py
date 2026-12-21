@@ -201,15 +201,16 @@ def test_empty_encoding_is_none(version):
     assert _lines(card, "NOTE", conform=False, validate=False) == ["NOTE;ENCODING=:hello"]
 
 
-@pytest.mark.parametrize(
-    "version,params,written",
-    [
-        ("2.1", "ENCODING=BASE64", "ENCODING=BASE64"),
-        ("2.1", "BASE64", "BASE64"),
-        ("3.0", "ENCODING=b", "ENCODING=b"),
-        ("3.0", "BASE64", "ENCODING=b"),
-    ],
-)
+# vCard version, PHOTO's parameters as read, and as written back.
+_BASE64_PARAMS = [
+    ("2.1", "ENCODING=BASE64", "ENCODING=BASE64"),
+    ("2.1", "BASE64", "BASE64"),
+    ("3.0", "ENCODING=b", "ENCODING=b"),
+    ("3.0", "BASE64", "ENCODING=b"),
+]
+
+
+@pytest.mark.parametrize("version,params,written", _BASE64_PARAMS)
 def test_invalid_base64_kept_unless_strict(version, params, written):
     """Invalid base64 is kept and written back as read; strict reading rejects it."""
     text = _vcard(version, f"PHOTO;{params}:AAECA")
@@ -218,3 +219,11 @@ def test_invalid_base64_kept_unless_strict(version, params, written):
     assert _lines(card, "PHOTO") == [f"PHOTO;{written}:AAECA"]
     with pytest.raises(ValidateError, match="PHOTO: invalid base64"):
         vobject.readOne(text, validate=True)
+
+
+@pytest.mark.parametrize("version,params,written", _BASE64_PARAMS)
+def test_bytes_replacing_invalid_base64_are_encoded(version, params, written):
+    """Bytes set in place of a value kept as read are written as base64."""
+    card = vobject.readOne(_vcard(version, f"PHOTO;{params}:AAECA"))
+    card.photo.value = b"\x01\x02"
+    assert _lines(card, "PHOTO") == [f"PHOTO;{written}:AQI="]
