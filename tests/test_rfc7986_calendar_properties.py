@@ -205,6 +205,14 @@ def test_invalid_base64_kept_unless_strict(name):
         vobject.readOne(text, validate=True)
 
 
+@pytest.mark.parametrize("name", ["ATTACH", "IMAGE"])
+def test_bytes_replacing_invalid_base64_are_encoded(name):
+    """Bytes set in place of a value kept as read are written as base64."""
+    cal = vobject.readOne(_event(f"{name};ENCODING=BASE64;VALUE=BINARY:AAECA"))
+    getattr(cal.vevent, name.lower()).value = b"\x01\x02"
+    assert f"{name};ENCODING=BASE64;VALUE=BINARY:AQI=" in cal.serialize()
+
+
 def test_doubled_backslash_in_uri_kept():
     """A Windows network path isn't a URI, but is read and written back as it was."""
     path = "\\\\server\\share\\a.doc"

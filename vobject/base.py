@@ -1341,6 +1341,9 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
             foldOneLine(outbuf, f"{groupString}END:{headerToken(obj.name)}", lineLength)
 
     elif isinstance(obj, ContentLine):
+        # Bytes are never already encoded, even if the value they replaced was.
+        if isinstance(obj.value, bytes):
+            obj.encoded = False
         startedEncoded = obj.encoded
         if obj.behavior and not startedEncoded:
             obj.behavior.encode(obj)
