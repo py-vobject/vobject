@@ -44,6 +44,7 @@ from .base import (
     isTextValue,
     logger,
     registerBehavior,
+    strictReading,
 )
 
 # ------------------------------- Constants ------------------------------------
@@ -768,6 +769,15 @@ class RecurringComponent(Component):
             super().__setattr__(name, value)
 
 
+def _isUriValue(line):
+    """True if line's value type is URI: its VALUE parameter, else the default."""
+    values = line.params.get("VALUE")
+    if values:
+        return str(values[0]).upper() == "URI"
+    default = getattr(getattr(line, "parentBehavior", None), "defaultValueType", None)
+    return default is not None and default(line) == "uri"
+
+
 class TextBehavior(behavior.Behavior):
     """
     Provide backslash escape encoding/decoding for single valued properties.
@@ -785,9 +795,25 @@ class TextBehavior(behavior.Behavior):
         """
         if line.encoded:
             if encodings.transferEncoding(line) == encodings.BASE64:
-                line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
+                try:
+                    line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
+                except ValueError as exc:  # binascii.Error
+                    if strictReading.get():
+                        raise ValidateError(f"{line.name}: invalid base64", line.lineNumber) from exc
+                    # Keep it encoded, so it's written back as it was read.
+                    logger.warning("%s at line %s: invalid base64, kept as read", line.name, line.lineNumber)
+                    return
             elif isTextValue(line):
                 line.value = stringToTextValues(line.value, listSeparator=None)[0]
+            elif isinstance(line.value, str) and "\\" in line.value and _isUriValue(line):
+                # A URI can't contain a backslash (RFC 3986), so one here is
+                # text escaping, as vobject 0.9 wrote a calendar's URL or
+                # SOURCE, or a URL set from code: undo it, unless reading
+                # strictly, which rejects it.  A doubled backslash is kept:
+                # it's more likely a Windows path (\\server\share) than escaping.
+                if strictReading.get():
+                    raise ValidateError(f"{line.name}: a URI can't contain a backslash", line.lineNumber)
+                line.value = re.sub(r"\\([,;])", r"\1", line.value)
             line.encoded = False
 
     @classmethod
@@ -799,6 +825,10 @@ class TextBehavior(behavior.Behavior):
             if encodings.transferEncoding(line) == encodings.BASE64:
                 value = line.value if isinstance(line.value, bytes) else line.value.encode("utf-8")
                 line.value = encodings.encodeTransfer(value, encodings.BASE64)
+            elif isinstance(line.value, bytes):
+                raise TypeError(
+                    f"{line.name} value is bytes: set ENCODING=BASE64 and VALUE=BINARY, or give a URI string"
+                )
             elif isTextValue(line):
                 line.value = backslashEscape(line.value)
             line.encoded = True
@@ -808,6 +838,15 @@ class VCalendarComponentBehavior(behavior.Behavior):
     defaultBehavior = TextBehavior
     isComponent = True
     paramCaretEscaping = True  # RFC 6868 updates RFC 5545
+
+    # Properties whose default value type is URI (RFC 5545, RFC 7986): they
+    # aren't TEXT, so they're never backslash-escaped.
+    valueTypes = {"ATTACH": "uri", "CONFERENCE": "uri", "IMAGE": "uri", "SOURCE": "uri", "TZURL": "uri", "URL": "uri"}
+
+    @classmethod
+    def defaultValueType(cls, line):
+        """The default value type of line's property: "text" unless listed."""
+        return cls.valueTypes.get(line.name.upper(), "text")
 
 
 class RecurringBehavior(VCalendarComponentBehavior):
@@ -1186,7 +1225,9 @@ class MultiTextBehavior(behavior.Behavior):
         Backslash escape line.value.
         """
         if not line.encoded:
-            line.value = cls.listSeparator.join(backslashEscape(val) for val in line.value)
+            # a single string is one value, not a list of its characters
+            values = [line.value] if isinstance(line.value, str) else line.value
+            line.value = cls.listSeparator.join(backslashEscape(val) for val in values)
             line.encoded = True
 
 
@@ -1209,6 +1250,7 @@ class VCalendar2_0(VCalendarComponentBehavior):
         "METHOD": (0, 1, None),
         "VERSION": (0, 1, None),  # required, but auto-generated
         "PRODID": (1, 1, None),
+        "CATEGORIES": (0, None, None),  # RFC 7986
         "VTIMEZONE": (0, None, None),
         "VEVENT": (0, None, None),
         "VTODO": (0, None, None),
@@ -1998,6 +2040,10 @@ textList = [
     "BUSYTYPE",
 ]
 list(map(lambda x: registerBehavior(TextBehavior, x), textList))
+# URIs (see VCalendarComponentBehavior.valueTypes): not escaped, but given
+# TextBehavior so a value escaped by an older version is unescaped when read.
+# ATTACH too: a BASE64 attachment is read as bytes, as IMAGE's is.
+list(map(lambda x: registerBehavior(TextBehavior, x), ["ATTACH", "URL", "TZURL"]))
 
 list(map(lambda x: registerBehavior(MultiTextBehavior, x), ["CATEGORIES", "RESOURCES"]))
 registerBehavior(SemicolonMultiTextBehavior, "REQUEST-STATUS")

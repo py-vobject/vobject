@@ -133,6 +133,24 @@ More Details
   under its canonical name (`America/Chicago`) on macOS too.  On a
   case-insensitive file system it kept the name as written, so it was
   written back that way.
+* A calendar's own CATEGORIES (RFC 7986) is now a list, like an
+  event's.  It was a string, and `WORK,HOLIDAY` was written back as
+  `WORK\,HOLIDAY`, a single category; setting it to a list raised
+  `AttributeError`.
+* Setting CATEGORIES or RESOURCES to a string now writes it as one value.
+  `"Work"` was written as `CATEGORIES:W,o,r,k`.  Use a list for several
+  values.
+* URL, SOURCE, ATTACH, TZURL, IMAGE and CONFERENCE values are URIs, and
+  are no longer backslash-escaped when written: `http://x/?a=1,2` was
+  written as `http://x/?a=1\,2`, which isn't a valid URI.  Files
+  written that way are repaired when read (`\,` and `\;` become `,` and
+  `;`); reading with `validate=True` rejects them.
+* A base64 ATTACH (`ATTACH;ENCODING=BASE64;VALUE=BINARY`) is now read as
+  `bytes`, decoded, as IMAGE already was; it was the base64 text.
+* Invalid base64 in an IMAGE no longer stops the whole file being read:
+  the value is kept as read, with a warning, and written back unchanged.
+  Reading with `validate=True` raises `ValidateError` for an invalid
+  IMAGE or ATTACH.
 * Setting `rruleset` (`setrruleset()`) no longer raises `TypeError` when a
   rule has an ordinal BYDAY, such as the first Monday of the month
   (`BYDAY=1MO`) or the last Friday (`BYDAY=-1FR`).
