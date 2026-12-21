@@ -20,6 +20,7 @@ from .base import (
     isTextValue,
     registerBehavior,
     str_,
+    strictReading,
 )
 from .icalendar import MultiTextBehavior, stringToTextValues
 from .values import ClientPidMap, DateAndOrTime, Gender, Geo, LanguageTag, Timestamp, Uri, UtcOffset
@@ -305,7 +306,14 @@ class VCardTextBehavior(behavior.Behavior):
         """
         if line.encoded:
             if encodings.transferEncoding(line) == encodings.BASE64:
-                line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
+                try:
+                    line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
+                except ValueError as exc:  # binascii.Error
+                    if strictReading.get():
+                        raise ValidateError(f"{line.name}: invalid base64", line.lineNumber) from exc
+                    # Keep it encoded, so it's written back as it was read.
+                    logger.warning("%s at line %s: invalid base64, kept as read", line.name, line.lineNumber)
+                    return
                 charset = getattr(line, "charset_param", None)
                 if charset and not cls.isBinary:
                     try:
