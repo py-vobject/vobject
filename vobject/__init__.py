@@ -81,7 +81,7 @@ from . import icalendar, vcard
 
 
 # Package version
-VERSION = "0.9.12"
+VERSION = "0.9.13"
 
 
 def iCalendar():
