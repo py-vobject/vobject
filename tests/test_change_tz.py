@@ -1,8 +1,13 @@
 import datetime
+import sys
+import zoneinfo
 
 import dateutil
+import pytest
+import pytz
 
-from vobject.change_tz import change_tz
+import vobject
+from vobject.change_tz import change_tz, convert_events, main
 
 
 class StubCal:
@@ -129,3 +134,62 @@ def test_change_tz_default():
     for vevent, expected_datepair in zip(cal.vevent_list, expected_new_dates):
         assert vevent.dtstart.value == expected_datepair[0]
         assert vevent.dtend.value == expected_datepair[1]
+
+
+def _calendar(dtstart):
+    return vobject.readOne(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:test\r\nBEGIN:VEVENT\r\nUID:1\r\n"
+        f"DTSTAMP:20260101T000000Z\r\n{dtstart}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "utc",
+    [datetime.timezone.utc, dateutil.tz.tzutc(), pytz.utc, zoneinfo.ZoneInfo("UTC"), zoneinfo.ZoneInfo("Etc/UTC")],
+    ids=repr,
+)
+def test_change_tz_utc_only_any_utc_tzinfo(utc):
+    """utc_only converts every datetime that would be written with a Z, whatever its UTC tzinfo."""
+    new_tz = dateutil.tz.gettz("America/Chicago")
+    dtstart = datetime.datetime(2026, 6, 1, 12, 0, tzinfo=utc)
+    dtend = datetime.datetime(2026, 6, 1, 13, 0, tzinfo=dateutil.tz.gettz("America/Santiago"))
+    cal = StubCal([(dtstart, dtend)])
+
+    change_tz(cal, new_tz, dateutil.tz.gettz("UTC"), utc_only=True)
+
+    event = cal.vevent_list[0]
+    # Aware datetimes compare equal across zones, so check the zone as well.
+    assert event.dtstart.value == dtstart
+    assert event.dtstart.value.tzinfo is new_tz
+    assert event.dtend.value.tzinfo is dtend.tzinfo
+
+
+def test_change_tz_utc_only_reads_tzid_utc():
+    """An event read with TZID=Etc/UTC is a UTC event for utc_only."""
+    new_tz = dateutil.tz.gettz("Europe/Berlin")
+    cal = _calendar("DTSTART;TZID=Etc/UTC:20260601T120000")
+
+    change_tz(cal, new_tz, dateutil.tz.gettz("UTC"), utc_only=True)
+
+    assert cal.vevent.dtstart.value.tzinfo is new_tz
+    assert "DTSTART;TZID=Europe/Berlin:20260601T140000" in cal.serialize()
+
+
+def test_convert_events_unknown_timezone(tmp_path):
+    """A misspelled timezone is an error, not a conversion to the computer's local time."""
+    ics_file = tmp_path / "events.ics"
+    ics_file.write_text(_calendar("DTSTART:20260601T120000Z").serialize(), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Europe/Berln"):
+        convert_events(False, str(ics_file), "Europe/Berln")
+    assert not (tmp_path / "events.ics.converted").exists()
+
+
+def test_main_unknown_timezone(tmp_path, monkeypatch):
+    ics_file = tmp_path / "events.ics"
+    ics_file.write_text(_calendar("DTSTART:20260601T120000Z").serialize(), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["change_tz", str(ics_file), "Europe/Berln"])
+
+    with pytest.raises(SystemExit, match="unknown timezone: Europe/Berln"):
+        main()
+    assert not (tmp_path / "events.ics.converted").exists()

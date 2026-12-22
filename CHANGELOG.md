@@ -404,6 +404,14 @@ More Details
   raises `VObjectError` naming it, instead of writing it as it is.  A
   name containing a line break could add lines to the output.  Names
   read from a file are unaffected.  Reported by besendorf.
+* `change_tz`: with `-u`/`--only-utc` (`utc_only=True`), every date-time
+  that would be written with a `Z` is converted, including those in
+  `datetime.timezone.utc`, pytz's `utc` and `ZoneInfo("Etc/UTC")`, and
+  those read with `TZID=Etc/UTC`.  Only dateutil's `tzutc()`
+  was recognized, so such events were left unchanged.
+* `change_tz` with an unknown time zone name, such as a misspelled
+  `Europe/Berln`, now exits with an error.  It used to convert the events
+  to the computer's local time zone.
 
 
 vobject 0.9.10 released
