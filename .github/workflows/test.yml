@@ -33,15 +33,41 @@ jobs:
         run: |
           tox -e ${{ matrix.python-version }}
 
+  # One Python version on Windows and macOS, for platform differences: no
+  # system zone files on Windows, case-insensitive file systems, paths.
+  run-tests-os:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-latest, macos-latest ]
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Setup Python for tox
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.13'
+      - name: Install tox
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install tox tox-uv
+      - name: Run Tests 3.13 on ${{ matrix.os }}
+        run: |
+          tox -e 3.13
+
   # Single required status check for the whole matrix, so the ruleset needn't
   # change when Python versions are added or dropped.  `always()` makes this
   # job run (and fail) when matrix jobs fail; a skipped check counts as passed.
   tests-passed:
-    needs: run-tests
+    needs: [ run-tests, run-tests-os ]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Check matrix result
         run: |
           echo "run-tests result: ${{ needs.run-tests.result }}"
+          echo "run-tests-os result: ${{ needs.run-tests-os.result }}"
           test "${{ needs.run-tests.result }}" = success
+          test "${{ needs.run-tests-os.result }}" = success
