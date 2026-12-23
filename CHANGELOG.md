@@ -433,6 +433,8 @@ More Details
 * `change_tz` with an unknown time zone name, such as a misspelled
   `Europe/Berln`, now exits with an error.  It used to convert the events
   to the computer's local time zone.
+* Durations with hours and seconds but no minutes are written with `0M`,
+  as RFC 5545 requires: `PT1H0M5S` instead of `PT1H5S`.
 
 
 vobject 0.9.10 released
