@@ -15,9 +15,10 @@ def run_cli_tool(command: list[str]):
 
 @pytest.mark.parametrize("command", [["vobject"], [sys.executable, "-m", "vobject"]], ids=["script", "python -m"])
 def test_vobject_command(command):
-    result = run_cli_tool(command + ["--version"])
-    assert result.returncode == 0
-    assert result.stdout.strip() == VERSION
+    for option in ("--version", "-V", "version"):
+        result = run_cli_tool(command + [option])
+        assert result.returncode == 0
+        assert result.stdout.strip() == VERSION
 
     result = run_cli_tool(command + ["tz", "--help"])
     assert result.returncode == 0
@@ -69,7 +70,7 @@ def test_help_doesnt_load_the_commands():
 def test_help_lists_every_command(capsys):
     assert cli.main(["--help"]) == 0
     out = capsys.readouterr().out
-    for name in cli.COMMANDS:
+    for name in list(cli.COMMANDS) + list(cli.BUILTIN_COMMANDS):
         assert f"\n  {name} " in out
 
 

@@ -21,8 +21,17 @@ COMMANDS = {
 }
 
 
+# Commands handled here, without a module.
+BUILTIN_COMMANDS = {
+    "help": "show this help, or a command's help ('vobject help <command>')",
+    "version": "show the version number (the same as --version)",
+}
+
+
 def _usage():
-    width = max(len(name) for name in COMMANDS)
+    summaries = {name: summary for name, (_, summary) in COMMANDS.items()}
+    summaries.update(BUILTIN_COMMANDS)
+    width = max(len(name) for name in summaries)
     lines = [
         "usage: vobject [-h] [-V] <command> [options]",
         "",
@@ -30,7 +39,7 @@ def _usage():
         "",
         "commands:",
     ]
-    lines += [f"  {name:<{width}}  {summary}" for name, (_, summary) in COMMANDS.items()]
+    lines += [f"  {name:<{width}}  {summary}" for name, summary in sorted(summaries.items())]
     lines += [
         "",
         "options:",
@@ -54,7 +63,7 @@ def main(argv=None):
         return 0
     if command == "help":
         return main(argv[1:2] + ["--help"]) if len(argv) > 1 else main(["--help"])
-    if command in ("-V", "--version"):
+    if command in ("-V", "--version", "version"):
         from vobject import VERSION  # pylint: disable=import-outside-toplevel
 
         print(VERSION)
