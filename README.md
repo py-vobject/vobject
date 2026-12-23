@@ -22,18 +22,20 @@ There are two series of releases:
 * Versions 1.x support only Python 3.10 or later, and is the focus of ongoing feature development.
 
 Please report bugs and issues directly on [GitHub](https://github.com/py-vobject/vobject/issues).
-If a bug needs a sample vCard, [tools/anonymize_vcard.py](https://github.com/py-vobject/vobject/blob/master/tools/anonymize_vcard.py)
-replaces its personal details with random text while keeping its structure; it needs only Python 3.8 or later.
+If a bug needs a sample vCard, `vobject anonymize contacts.vcf > sample.vcf` replaces its personal details with random
+text while keeping its structure.
 
 VObject is licensed under the [Apache 2.0 license](http://www.apache.org/licenses/LICENSE-2.0).
 
-Useful scripts included with VObject:
+Installing VObject also installs the `vobject` command (`python -m vobject` does the same).  Run `vobject --help` for
+the list of commands, and `vobject <command> --help` for each command's options:
 
-* [ics_diff](https://github.com/py-vobject/vobject/blob/master/vobject/ics_diff.py): order is irrelevant in iCalendar
-  files, return a diff of meaningful changes between icalendar files
-* [change_tz](https://github.com/py-vobject/vobject/blob/master/vobject/change_tz.py): Take an iCalendar file with
-  events in the wrong timezone, change all events or just UTC events into one of the timezones **pytz** supports.
-  Requires [pytz](https://pypi.python.org/pypi/pytz/).
+* `vobject diff`: order is irrelevant in iCalendar files, so show the meaningful differences between two of them
+  (was `ics_diff`, which still works).
+* `vobject tz`: take an iCalendar file with events in the wrong time zone, and convert all of its events, or just its
+  UTC events, to another time zone (was `change_tz`, which still works).
+* `vobject anonymize`: replace the personal details in vCard files with random text of the same shape, so they can be
+  shared as test samples.
 
 # History
 

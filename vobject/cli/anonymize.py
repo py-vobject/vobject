@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Anonymize vCard files, so they can be shared as test samples.
 
@@ -8,8 +7,8 @@ names, groups, parameter syntax, line endings, line folding, quoted-
 printable soft line breaks, character sets and the exact length in bytes of
 every line.
 
-    python anonymize_vcard.py contacts.vcf > anonymized.vcf
-    python anonymize_vcard.py --charset cp1252 --keep NOTE -o out.vcf in.vcf
+    vobject anonymize contacts.vcf > anonymized.vcf
+    vobject anonymize --charset cp1252 --keep NOTE -o out.vcf in.vcf
 
 How values are replaced:
 
@@ -49,8 +48,8 @@ uses a repeatable generator instead, for tests; don't share a seed you used
 for files you share.
 
 A summary is written to stderr.  Check the output before sharing it.  This
-script uses only the Python standard library (Python 3.8 or later), and
-doesn't need vobject: it's meant for files vobject may not read correctly.
+command uses only the Python standard library, not vobject's parser: it's
+meant for files vobject may not read correctly.
 """
 
 import argparse
@@ -355,9 +354,9 @@ class Anonymizer:
         """A random valid date and/or time, in the same format."""
         match = re.match(r"^([0-9-]*)(T[0-9:]*)?(.*)$", text, re.DOTALL)
         date, time, rest = match.group(1), match.group(2) or "", match.group(3)
-        year = APPLE_NO_YEAR if date.startswith(APPLE_NO_YEAR) else "%04d" % self.random.randint(1940, 2025)
-        month = "%02d" % self.random.randint(1, 12)
-        day = "%02d" % self.random.randint(1, 28)
+        year = APPLE_NO_YEAR if date.startswith(APPLE_NO_YEAR) else f"{self.random.randint(1940, 2025):04d}"
+        month = f"{self.random.randint(1, 12):02d}"
+        day = f"{self.random.randint(1, 28):02d}"
         if date.startswith("---"):
             fields = [day]
         elif date.startswith("--"):
@@ -372,7 +371,8 @@ class Anonymizer:
                 used += len(part)
             else:
                 new_date.append(part)
-        clock = "%02d%02d%02d" % (self.random.randint(0, 23), self.random.randint(0, 59), self.random.randint(0, 59))
+        hour, minute, second = self.random.randint(0, 23), self.random.randint(0, 59), self.random.randint(0, 59)
+        clock = f"{hour:02d}{minute:02d}{second:02d}"
         new_time, used = [], 0
         for part in re.split(r"(\d+)", time):
             if part.isdigit():
@@ -430,7 +430,7 @@ class Anonymizer:
 
     # -------------------------------------------------------------- values
 
-    def replace_value(self, name, params, text, charset):
+    def replace_value(self, name, params, text, charset):  # pylint: disable=too-many-return-statements
         """The replacement for one property's (decoded) value."""
         if APPLE_LABEL_RE.match(text):  # Apple's built-in labels, e.g. _$!<Mobile>!$_
             return text
@@ -577,7 +577,7 @@ def anonymize_logical_line(segments, anonymizer):
     else:
         new_header = anonymizer.replace_header(header).encode("utf-8", "surrogateescape")
         if len(new_header) != len(header_bytes):
-            anonymizer.report["warnings"].append("%s: parameters left unchanged (lengths differ)" % name)
+            anonymizer.report["warnings"].append(f"{name}: parameters left unchanged (lengths differ)")
             new_header = header_bytes
 
     if name in KEEP_PROPERTIES or name in anonymizer.keep:
@@ -589,7 +589,7 @@ def anonymize_logical_line(segments, anonymizer):
         quoted_printable = encoding == "QUOTED-PRINTABLE" or "QUOTED-PRINTABLE" in params
         charset = codec_name(params.get("CHARSET", "")) or anonymizer.default_charset
         if params.get("CHARSET") and not codec_name(params["CHARSET"]):
-            anonymizer.report["warnings"].append("%s: unknown CHARSET %s" % (name, params["CHARSET"]))
+            anonymizer.report["warnings"].append(f"{name}: unknown CHARSET {params['CHARSET']}")
         if base64 or (name in BINARY_PROPERTIES and value[:5].lower() == b"data:"):
             text = value.decode("ascii", "surrogateescape")
             head, comma, data = text.partition(",") if text[:5].lower() == "data:" else ("", "", text)
@@ -620,7 +620,7 @@ def replace_encoded(data, name, params, charset, anonymizer):
     text = data.decode(charset, "surrogateescape")
     new = anonymizer.replace_value(name, params, text, charset).encode(charset, "surrogateescape")
     if len(new) != len(data):  # shouldn't happen: keep the value rather than change its length
-        anonymizer.report["warnings"].append("%s: value left unchanged (lengths differ)" % name)
+        anonymizer.report["warnings"].append(f"{name}: value left unchanged (lengths differ)")
         return data
     return new
 
@@ -645,18 +645,18 @@ def anonymize(data, anonymizer):
 
 
 def print_report(report, stream):
-    replaced = ", ".join("%s %d" % item for item in sorted(report["replaced"].items())) or "none"
-    kept = ", ".join("%s %d" % item for item in sorted(report["kept"].items())) or "none"
+    replaced = ", ".join(f"{key} {count}" for key, count in sorted(report["replaced"].items())) or "none"
+    kept = ", ".join(f"{key} {count}" for key, count in sorted(report["kept"].items())) or "none"
     print("Replaced values: " + replaced, file=stream)
     print("Kept values: " + kept, file=stream)
     if report["undecodable"]:
         print(
-            "%d byte(s) didn't decode in their character set and were replaced with random bytes"
-            " (use --charset to name the file's character set)" % report["undecodable"],
+            f"{report['undecodable']} byte(s) didn't decode in their character set and were replaced with"
+            " random bytes (use --charset to name the file's character set)",
             file=stream,
         )
     if report["unreplaceable"]:
-        print("%d character(s) had no similar replacement and were kept" % report["unreplaceable"], file=stream)
+        print(f"{report['unreplaceable']} character(s) had no similar replacement and were kept", file=stream)
     for warning in report["warnings"]:
         print("Warning: " + warning, file=stream)
     if report.get("consistent"):
@@ -672,8 +672,8 @@ def print_report(report, stream):
     )
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description="Anonymize vCard files for sharing as test samples.")
+def main(argv=None, prog=None):
+    parser = argparse.ArgumentParser(prog=prog, description="Anonymize vCard files for sharing as test samples.")
     parser.add_argument("files", nargs="*", help="vCard files (default: standard input)")
     parser.add_argument("-o", "--output", help="output file (default: standard output)")
     parser.add_argument("--seed", type=int, help="random seed, to repeat a run (for tests: don't share it)")
@@ -688,7 +688,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     charset = codec_name(args.charset)
     if charset is None:
-        parser.error("unknown character set: %s" % args.charset)
+        parser.error(f"unknown character set: {args.charset}")
     anonymizer = Anonymizer(seed=args.seed, keep=args.keep, default_charset=charset, consistent=args.consistent)
     anonymizer.report["consistent"] = args.consistent
     inputs = args.files or ["-"]
@@ -702,7 +702,7 @@ def main(argv=None):
         try:
             results.append(anonymize(data, anonymizer))
         except ValueError as e:
-            parser.error("%s: %s" % (path, e))
+            parser.error(f"{path}: {e}")
     output = b"".join(results)
     if args.output:
         with open(args.output, "wb") as f:

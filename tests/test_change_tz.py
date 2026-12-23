@@ -7,7 +7,7 @@ import pytest
 import pytz
 
 import vobject
-from vobject.change_tz import change_tz, convert_events, main
+from vobject.cli.tz import change_tz, convert_events, main
 
 
 class StubCal:
