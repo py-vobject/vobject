@@ -166,7 +166,7 @@ def test_change_tz_utc_only_any_utc_tzinfo(utc):
 
 def test_change_tz_utc_only_reads_tzid_utc():
     """An event read with TZID=Etc/UTC is a UTC event for utc_only."""
-    new_tz = dateutil.tz.gettz("Europe/Berlin")
+    new_tz = zoneinfo.ZoneInfo("Europe/Berlin")
     cal = _calendar("DTSTART;TZID=Etc/UTC:20260601T120000")
 
     change_tz(cal, new_tz, dateutil.tz.gettz("UTC"), utc_only=True)
