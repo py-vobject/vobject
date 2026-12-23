@@ -2091,7 +2091,7 @@ def timedeltaToString(delta):
         output += "T0S"
     if hours:
         output += f"{hours}H"
-    if minutes:
+    if minutes or (hours and seconds):  # RFC 5545 doesn't allow "PT1H5S"
         output += f"{minutes}M"
     if seconds:
         output += f"{seconds}S"

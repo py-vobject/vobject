@@ -200,6 +200,26 @@ def test_timedelta_to_string():
     assert vobject.icalendar.timedeltaToString(datetime.timedelta(minutes=20)) == "PT20M"
 
 
+@pytest.mark.parametrize(
+    "delta, expected",
+    [
+        (datetime.timedelta(hours=1, seconds=5), "PT1H0M5S"),
+        (-datetime.timedelta(hours=1, seconds=5), "-PT1H0M5S"),
+        (datetime.timedelta(days=1, hours=1, seconds=5), "P1DT1H0M5S"),
+        (datetime.timedelta(hours=1, minutes=2, seconds=5), "PT1H2M5S"),
+        (datetime.timedelta(days=1, seconds=5), "P1DT5S"),
+        (datetime.timedelta(minutes=2, seconds=5), "PT2M5S"),
+        (datetime.timedelta(seconds=5), "PT5S"),
+    ],
+)
+def test_timedelta_to_string_follows_the_rfc_5545_grammar(delta, expected):
+    """
+    RFC 5545 only allows seconds after minutes, or on their own.
+    """
+    assert vobject.icalendar.timedeltaToString(delta) == expected
+    assert vobject.icalendar.stringToDurations(expected) == [delta]
+
+
 def test_free_busy():
     """
     Test freebusy components
