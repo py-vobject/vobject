@@ -375,9 +375,22 @@ More Details
   read as second 59, as RFC 5545 section 3.3.12 recommends, instead of
   failing to parse and being read as an all-day DATE.  (The same change
   was in #222, by besendorf, for strict mode only.)
-* New script `tools/anonymize_vcard.py` replaces the personal details in
-  vCard files with random text of the same shape, keeping their structure,
-  character sets and line lengths, so they can be shared as test samples.
+* New `vobject` command, with subcommands: `vobject diff` and `vobject tz`
+  are the `ics_diff` and `change_tz` scripts, whose old names still work.
+  `python -m vobject` does the same.  The scripts' code is now in
+  `vobject.cli`; `vobject.ics_diff` and `vobject.change_tz` still import as
+  before.  Library users are unaffected: `import vobject` doesn't load it.
+  The old names are deprecated: the `ics_diff` and `change_tz` commands say
+  so on stderr, and importing `vobject.ics_diff` or `vobject.change_tz`
+  raises `VObjectDeprecationWarning` when deprecation warnings are on.
+* Deprecation warnings for vobject's old names are off by default in 1.0.
+  Turn them on with `vobject.deprecation_warnings(True)`, or with the
+  environment variable `VOBJECT_DEPRECATION_WARNINGS=1`, to find code that
+  needs updating.  They're `VObjectDeprecationWarning`, a subclass of
+  `DeprecationWarning`.
+* New `vobject anonymize` replaces the personal details in vCard files with
+  random text of the same shape, keeping their structure, character sets and
+  line lengths, so they can be shared as test samples.
 * Every value of a multi-value RDATE in a VTIMEZONE's STANDARD or DAYLIGHT
   observance is now a transition.  These RDATEs were read as text, so only
   the first value was kept (0.9.10 and earlier), or, since unescaped commas

@@ -1,6 +1,5 @@
-"""tools/anonymize_vcard.py: personal values replaced, everything else kept."""
+"""vobject anonymize: personal values replaced, everything else kept."""
 
-import importlib.util
 import pathlib
 import re
 import subprocess
@@ -18,12 +17,11 @@ from test_compatibility import (  # pylint: disable=import-error
 from test_vcard40_samples import SAMPLES  # pylint: disable=import-error
 
 import vobject
+from vobject.cli import anonymize as anonymize_vcard
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SCRIPT = ROOT / "tools" / "anonymize_vcard.py"
-_spec = importlib.util.spec_from_file_location("anonymize_vcard", SCRIPT)
-anonymize_vcard = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(anonymize_vcard)
+
+COMMAND = [sys.executable, "-m", "vobject", "anonymize"]
 
 
 def _anonymize(data, seed=1, **kwargs):
@@ -384,13 +382,10 @@ def test_unsupported_input(data, message):
 def test_command_line(tmp_path):
     source = tmp_path / "in.vcf"
     source.write_bytes(_card(b"NOTE:Private note"))
-    result = subprocess.run([sys.executable, str(SCRIPT), "--seed", "1", str(source)], capture_output=True, check=True)
+    result = subprocess.run(COMMAND + ["--seed", "1", str(source)], capture_output=True, check=True)
     assert b"Private" not in result.stdout and len(result.stdout) == source.stat().st_size
     assert b"Check the output before sharing it." in result.stderr
     piped = subprocess.run(
-        [sys.executable, str(SCRIPT), "--seed", "1", "--quiet"],
-        input=source.read_bytes(),
-        capture_output=True,
-        check=True,
+        COMMAND + ["--seed", "1", "--quiet"], input=source.read_bytes(), capture_output=True, check=True
     )
     assert piped.stdout == result.stdout and piped.stderr == b""
