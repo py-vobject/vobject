@@ -7,7 +7,7 @@ import pytest
 import pytz
 
 import vobject
-from vobject.cli.tz import change_tz, convert_events, main
+from vobject.cli.tz import change_tz, convert_events, legacy_main
 
 
 class StubCal:
@@ -185,11 +185,11 @@ def test_convert_events_unknown_timezone(tmp_path):
     assert not (tmp_path / "events.ics.converted").exists()
 
 
-def test_main_unknown_timezone(tmp_path, monkeypatch):
+def test_legacy_main_unknown_timezone(tmp_path, monkeypatch):
     ics_file = tmp_path / "events.ics"
     ics_file.write_text(_calendar("DTSTART:20260601T120000Z").serialize(), encoding="utf-8")
     monkeypatch.setattr(sys, "argv", ["change_tz", str(ics_file), "Europe/Berln"])
 
     with pytest.raises(SystemExit, match="unknown timezone: Europe/Berln"):
-        main()
+        legacy_main()
     assert not (tmp_path / "events.ics.converted").exists()

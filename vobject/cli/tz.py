@@ -8,6 +8,7 @@ import pytz
 from dateutil import tz
 
 import vobject
+from vobject.cli import _common
 
 version = vobject.VERSION
 
@@ -65,6 +66,57 @@ def convert_events(utc_only, ics_file, timezone_="UTC"):
 
 
 def main(argv=None, prog=None):
+    """``vobject tz``: convert to a time zone, reading files or stdin, writing stdout, -o or --in-place."""
+    parser = ArgumentParser(
+        prog=prog,
+        description="Convert the times of the events in iCalendar files to another time zone.",
+        epilog="With no FILE, or '-', read standard input.  Without -o or --in-place, write to standard output.",
+    )
+    parser.add_argument("-l", "--list", action="store_true", help="list the time zone names, and exit")
+    parser.add_argument("-u", "--only-utc", dest="utc", action="store_true", help="only convert UTC date-times")
+    parser.add_argument("zone", nargs="?", metavar="ZONE", help="the time zone to convert to, e.g. Europe/Berlin")
+    _common.add_input_arguments(parser)
+    _common.add_output_arguments(parser)
+    _common.add_message_arguments(parser)
+    # Intermixed, so options can come between files, also on Python < 3.12.
+    args = parser.parse_intermixed_args(argv)
+    prog = parser.prog
+
+    if args.list:
+        show_timezones()
+        return _common.EXIT_OK
+    if args.zone is None:
+        parser.error("the time zone to convert to is required (see --list)")
+    new_timezone = tz.gettz(args.zone)
+    if new_timezone is None:
+        # tz.gettz() returns None for an unknown name, and astimezone(None)
+        # would convert to this computer's local time.
+        parser.error(f"unknown time zone: {args.zone} (see --list)")
+    files = args.files or ["-"]
+    if args.in_place and "-" in files:
+        parser.error("--in-place needs files, not standard input")
+
+    def convert():
+        with _common.messages(prog, args.verbose, args.quiet) as log:
+            results = []
+            for path in files:
+                log.info("converting %s", _common.input_name(path))
+                objects = _common.read_objects(path, args.strict)
+                for obj in objects:
+                    change_tz(obj, new_timezone=new_timezone, default=tz.gettz("UTC"), utc_only=args.utc)
+                data = _common.serialize(objects)
+                if args.in_place:
+                    _common.write_file(path, data)
+                else:
+                    results.append(data)
+            if not args.in_place:
+                _common.write_output(b"".join(results), args.output)
+
+    return _common.run(prog, convert)
+
+
+def legacy_main(argv=None, prog=None):
+    """The deprecated ``change_tz`` command: one file, written to FILE.converted."""
     args = get_arguments(argv, prog)
     if args.list:
         show_timezones()
@@ -76,6 +128,7 @@ def main(argv=None, prog=None):
 
 
 def get_arguments(argv=None, prog=None):
+    """The deprecated ``change_tz`` command's arguments."""
     parser = ArgumentParser(
         prog=prog, description="Convert the times of the events in an iCalendar file to another time zone."
     )
@@ -93,7 +146,4 @@ def get_arguments(argv=None, prog=None):
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except KeyboardInterrupt:
-        print("Aborted")
+    sys.exit(main())

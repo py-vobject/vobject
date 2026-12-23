@@ -60,6 +60,8 @@ import sys
 import unicodedata
 import uuid
 
+from vobject.cli import _common
+
 # Properties whose values are kept as they are.
 KEEP_PROPERTIES = {
     "BEGIN",
@@ -674,8 +676,8 @@ def print_report(report, stream):
 
 def main(argv=None, prog=None):
     parser = argparse.ArgumentParser(prog=prog, description="Anonymize vCard files for sharing as test samples.")
-    parser.add_argument("files", nargs="*", help="vCard files (default: standard input)")
-    parser.add_argument("-o", "--output", help="output file (default: standard output)")
+    parser.add_argument("files", nargs="*", metavar="FILE", help="vCard files ('-' or none: standard input)")
+    _common.add_output_arguments(parser, in_place=False)
     parser.add_argument("--seed", type=int, help="random seed, to repeat a run (for tests: don't share it)")
     parser.add_argument(
         "--consistent",
@@ -684,34 +686,28 @@ def main(argv=None, prog=None):
     )
     parser.add_argument("--keep", action="append", default=[], metavar="PROPERTY", help="keep this property's values")
     parser.add_argument("--charset", default="utf-8", help="character set of values without CHARSET (default utf-8)")
-    parser.add_argument("--quiet", action="store_true", help="don't print the summary")
-    args = parser.parse_args(argv)
+    parser.add_argument("-q", "--quiet", action="store_true", help="don't print the summary")
+    # Intermixed, so options can come between files, also on Python < 3.12.
+    args = parser.parse_intermixed_args(argv)
     charset = codec_name(args.charset)
     if charset is None:
         parser.error(f"unknown character set: {args.charset}")
     anonymizer = Anonymizer(seed=args.seed, keep=args.keep, default_charset=charset, consistent=args.consistent)
     anonymizer.report["consistent"] = args.consistent
     inputs = args.files or ["-"]
-    results = []
-    for path in inputs:
-        if path == "-":
-            data = sys.stdin.buffer.read()
-        else:
-            with open(path, "rb") as f:
-                data = f.read()
-        try:
-            results.append(anonymize(data, anonymizer))
-        except ValueError as e:
-            parser.error(f"{path}: {e}")
-    output = b"".join(results)
-    if args.output:
-        with open(args.output, "wb") as f:
-            f.write(output)
-    else:
-        sys.stdout.buffer.write(output)
-    if not args.quiet:
-        print_report(anonymizer.report, sys.stderr)
-    return 0
+
+    def run():
+        results = []
+        for path in inputs:
+            try:
+                results.append(anonymize(_common.read_input(path), anonymizer))
+            except ValueError as e:
+                raise _common.CommandError(f"{_common.input_name(path)}: {e}") from e
+        _common.write_output(b"".join(results), args.output)
+        if not args.quiet:
+            print_report(anonymizer.report, sys.stderr)
+
+    return _common.run(parser.prog, run)
 
 
 if __name__ == "__main__":

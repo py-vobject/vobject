@@ -377,7 +377,13 @@ More Details
   was in #222, by besendorf, for strict mode only.)
 * New `vobject` command, with subcommands: `vobject diff` and `vobject tz`
   are the `ics_diff` and `change_tz` scripts, whose old names still work.
-  `python -m vobject` does the same.  The scripts' code is now in
+  `python -m vobject` does the same.  The subcommands read files or
+  standard input, each holding any number of objects, and write to standard
+  output, `-o FILE` or (`vobject tz`) `--in-place`; files are replaced
+  atomically.  `--strict` reads with `validate=True`.  Errors and warnings
+  go to standard error (`-q` hides warnings, `-v` reports progress), and
+  the exit status is 2 for an error; `vobject diff` exits with 1 when the
+  files differ.  `vobject tz ZONE [FILE ...]` takes the time zone first.  The scripts' code is now in
   `vobject.cli`; `vobject.ics_diff` and `vobject.change_tz` still import as
   before.  Library users are unaffected: `import vobject` doesn't load it.
   The old names are deprecated: the `ics_diff` and `change_tz` commands say
