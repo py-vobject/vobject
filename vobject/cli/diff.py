@@ -2,9 +2,11 @@
 ``vobject diff`` (and ``ics_diff``): compare the VEVENTs and VTODOs in two iCalendar files.
 """
 
+import sys
 from argparse import ArgumentParser
 
 import vobject
+from vobject.cli import _common
 
 
 def getSortKey(component):
@@ -181,6 +183,40 @@ def prettyDiff(leftObj, rightObj):
 
 
 def main(argv=None, prog=None):
+    """``vobject diff``: exit status 0 if the files match, 1 if they differ, 2 on error."""
+    parser = ArgumentParser(
+        prog=prog,
+        description="Compare the events and to-dos in two iCalendar files.",
+        epilog="Either file may be '-', for standard input.  "
+        "Exit status: 0 if the files match, 1 if they differ, 2 for an error.",
+    )
+    parser.add_argument("-i", "--ignore-dtstamp", dest="ignore", action="store_true", help="ignore DTSTAMP lines")
+    parser.add_argument("file1", metavar="FILE1", help="the first file")
+    parser.add_argument("file2", metavar="FILE2", help="the second file")
+    _common.add_input_arguments(parser, many=False)
+    _common.add_message_arguments(parser)
+    # Intermixed, so options can come between files, also on Python < 3.12.
+    args = parser.parse_intermixed_args(argv)
+    prog = parser.prog
+    if args.file1 == "-" and args.file2 == "-":
+        parser.error("only one file can be standard input")
+
+    def compare():
+        with _common.messages(prog, args.verbose, args.quiet):
+            left = _common.read_one(args.file1, args.strict)
+            right = _common.read_one(args.file2, args.strict)
+            deleteExtraneous(left, ignore_dtstamp=args.ignore)
+            deleteExtraneous(right, ignore_dtstamp=args.ignore)
+            if not diff(left, right):
+                return _common.EXIT_OK
+            prettyDiff(left, right)
+            return 1
+
+    return _common.run(prog, compare)
+
+
+def legacy_main(argv=None, prog=None):
+    """The deprecated ``ics_diff`` command: always exits 0 unless reading fails."""
     args = get_arguments(argv, prog)
     with open(args.ics_file1) as f, open(args.ics_file2) as g:
         cal1 = vobject.readOne(f)
@@ -191,6 +227,7 @@ def main(argv=None, prog=None):
 
 
 def get_arguments(argv=None, prog=None):
+    """The deprecated ``ics_diff`` command's arguments."""
     parser = ArgumentParser(prog=prog, description="Compare the events and to-dos in two iCalendar files.")
     parser.add_argument("-V", "--version", action="version", version=vobject.VERSION)
     parser.add_argument(
@@ -208,7 +245,4 @@ def get_arguments(argv=None, prog=None):
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except KeyboardInterrupt:
-        print("Aborted")
+    sys.exit(main())

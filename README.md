@@ -28,7 +28,8 @@ text while keeping its structure.
 VObject is licensed under the [Apache 2.0 license](http://www.apache.org/licenses/LICENSE-2.0).
 
 Installing VObject also installs the `vobject` command (`python -m vobject` does the same).  Run `vobject --help` for
-the list of commands, and `vobject <command> --help` for each command's options:
+the list of commands, and `vobject <command> --help` for each command's options.  The commands read files or standard
+input, and write to standard output or `-o FILE`:
 
 * `vobject diff`: order is irrelevant in iCalendar files, so show the meaningful differences between two of them
   (was `ics_diff`, which still works).

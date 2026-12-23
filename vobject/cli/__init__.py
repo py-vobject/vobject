@@ -77,7 +77,7 @@ def main(argv=None):
 
 def _old_command(old, command):
     print(f"{old}: this command is deprecated; use 'vobject {command}' instead", file=sys.stderr)
-    return importlib.import_module(COMMANDS[command][0]).main()
+    return importlib.import_module(COMMANDS[command][0]).legacy_main()
 
 
 def ics_diff():
