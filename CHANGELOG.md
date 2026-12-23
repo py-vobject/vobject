@@ -433,6 +433,9 @@ More Details
 * `change_tz` with an unknown time zone name, such as a misspelled
   `Europe/Berln`, now exits with an error.  It used to convert the events
   to the computer's local time zone.
+* With `ignoreUnreadable=True`, the text of a skipped line is no longer
+  logged at ERROR level, as it may be personal data.  Only the line number
+  is; the text, cut to 100 characters, is logged at DEBUG (#265).
 
 
 vobject 0.9.10 released
