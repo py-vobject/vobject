@@ -425,6 +425,8 @@ More Details
   raises `VObjectError` naming it, instead of writing it as it is.  A
   name containing a line break could add lines to the output.  Names
   read from a file are unaffected.  Reported by besendorf.
+* `stringToDurations` reads a comma-separated list of durations, such as
+  `PT1H,PT2H`, instead of failing with `TypeError` (#285).
 * `change_tz`: with `-u`/`--only-utc` (`utc_only=True`), every date-time
   that would be written with a `Z` is converted, including those in
   `datetime.timezone.utc`, pytz's `utc` and `ZoneInfo("Etc/UTC")`, and
