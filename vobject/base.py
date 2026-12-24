@@ -1454,7 +1454,7 @@ def readInput(streamOrString):
     else:
         data = streamOrString.read()
     if isinstance(data, str):
-        return data.encode("utf-8", "surrogateescape"), True
+        return data.removeprefix("\ufeff").encode("utf-8", "surrogateescape"), True
     data = bytes(data)
     for bom, codec in (
         (codecs.BOM_UTF32_LE, "utf-32"),
