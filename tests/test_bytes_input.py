@@ -169,3 +169,8 @@ def test_lexical_facts_recorded():
     card = vobject.readOne(b"BEGIN:VCARD\r\nVERSION:3.0\nFN:x\r\nNOTE:" + b"\xc3\xa9" * 40 + b"\r\n b\r\nEND:VCARD\r\n")
     assert card.note.lexical == (frozenset({b"\r\n"}), len(b"NOTE:") + 80)
     assert card.version.lexical == (frozenset({b"\n"}), len(b"VERSION:3.0"))
+
+
+def test_byte_order_mark_in_text():
+    card = vobject.readOne("\ufeff" + _card(version="3.0").decode("utf-8"))
+    assert card.fn.value == "x"
