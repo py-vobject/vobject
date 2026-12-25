@@ -787,11 +787,16 @@ class Component(VBase):
     def remove(self, obj):
         """
         Remove obj from contents.
+
+        If obj itself isn't there, remove the first child equal to it.
         """
         named = self.contents.get(obj.name.lower())
         if named:
+            # Look for obj itself first: lines that differ only in their
+            # group, such as two Apple X-ABLabels, are equal.
+            index = next((i for i, child in enumerate(named) if child is obj), None)
             try:
-                named.remove(obj)
+                del named[named.index(obj) if index is None else index]
                 if len(named) == 0:
                     del self.contents[obj.name.lower()]
             except ValueError:
