@@ -389,6 +389,11 @@ More Details
   The old names are deprecated: the `ics_diff` and `change_tz` commands say
   so on stderr, and importing `vobject.ics_diff` or `vobject.change_tz`
   raises `VObjectDeprecationWarning` when deprecation warnings are on.
+* `vobject diff` (and `ics_diff`) reports the events and to-dos that are only
+  in the second file and sort after all those in the first, instead of
+  leaving them out (and, if nothing else differs, saying the files match).
+  It also no longer crashes with `ValueError` when only the second file's
+  event or to-do has a subcomponent, such as a `VALARM`.
 * Deprecation warnings for vobject's old names are off by default in 1.0.
   Turn them on with `vobject.deprecation_warnings(True)`, or with the
   environment variable `VOBJECT_DEPRECATION_WARNINGS=1`, to find code that
