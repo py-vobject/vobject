@@ -389,6 +389,10 @@ More Details
   The old names are deprecated: the `ics_diff` and `change_tz` commands say
   so on stderr, and importing `vobject.ics_diff` or `vobject.change_tz`
   raises `VObjectDeprecationWarning` when deprecation warnings are on.
+* `diff()` (in `vobject.cli.diff`) returns components whose differing
+  lines and subcomponents can be read by name, such as `left.summary`.
+  Lines were stored under their upper-case names, and subcomponents as
+  one-shot `filter` objects.
 * Deprecation warnings for vobject's old names are off by default in 1.0.
   Turn them on with `vobject.deprecation_warnings(True)`, or with the
   environment variable `VOBJECT_DEPRECATION_WARNINGS=1`, to find code that

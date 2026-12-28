@@ -145,17 +145,22 @@ def diff(left, right):
             leftComponents, rightComponents = zip(*childPairList)
             if len(leftComponents) > 0:
                 # filter out None
-                left.contents[name] = filter(None, leftComponents)
+                leftComponents = [c for c in leftComponents if c is not None]
+                if leftComponents:
+                    left.contents[name] = leftComponents
             if len(rightComponents) > 0:
                 # filter out None
-                right.contents[name] = filter(None, rightComponents)
+                rightComponents = [c for c in rightComponents if c is not None]
+                if rightComponents:
+                    right.contents[name] = rightComponents
 
         for leftChildLine, rightChildLine in differentContentLines:
             nonEmpty = leftChildLine or rightChildLine
-            name = nonEmpty[0].name
-            if leftChildLine is not None:
+            # contents is keyed by the lower-case name, the line's name is upper-case
+            name = nonEmpty[0].name.lower()
+            if leftChildLine:
                 left.contents[name] = leftChildLine
-            if rightChildLine is not None:
+            if rightChildLine:
                 right.contents[name] = rightChildLine
 
         return left, right
