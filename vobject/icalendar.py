@@ -574,31 +574,18 @@ class RecurringComponent(Component):
                         and isinstance(dtstart, datetime.datetime)
                         and (until.tzinfo != dtstart.tzinfo)
                     ):
-                        # While RFC2445 says UNTIL MUST be UTC, Chandler allows
-                        # floating recurring events, and uses floating UNTIL
-                        # values. Also, some odd floating UNTIL but timezoned
-                        # DTSTART values have shown up in the wild, so put
-                        # floating UNTIL values DTSTART's timezone
+                        # Match floating and aware values for dateutil.
                         if until.tzinfo is None:
                             until = until.replace(tzinfo=dtstart.tzinfo)
-
-                        if dtstart.tzinfo is not None:
-                            until = until.astimezone(dtstart.tzinfo)
-
-                        # RFC2445 actually states that UNTIL must be a UTC
-                        # value. Whilst the changes above work OK, one problem
-                        # case is if DTSTART is floating but UNTIL is properly
-                        # specified as UTC (or with a TZID). In that case
-                        # dateutil will fail datetime comparisons. There is no
-                        # easy solution to this as there is no obvious timezone
-                        # (at this point) to do proper floating time offset
-                        # comparisons. The best we can do is treat the UNTIL
-                        # value as floating. This could mean incorrect
-                        # determination of the last instance. The better
-                        # solution here is to encourage clients to use COUNT
-                        # rather than UNTIL when DTSTART is floating.
-                        if dtstart.tzinfo is None:
+                        elif dtstart.tzinfo is None:
                             until = until.replace(tzinfo=None)
+                        else:
+                            local_until = until.astimezone(dtstart.tzinfo)
+                            # Keep the second occurrence of a repeated time in UTC.
+                            # With the same tzinfo, datetime compares wall times
+                            # and ignores fold, potentially dropping the last start.
+                            if not local_until.fold:
+                                until = local_until
 
                     value_without_until = ";".join(
                         pair for pair in value.split(";") if pair.split("=")[0].upper() != "UNTIL"
