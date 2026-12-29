@@ -13,8 +13,14 @@ def _alarm(description):
     return f"BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:{description}\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\n"
 
 
+def _only_pair(left, right):
+    pairs = list(diff(left, right))
+    assert len(pairs) == 1
+    return pairs[0]
+
+
 def test_diff_lines_are_reachable_by_name():
-    [(left, right)] = diff(_calendar("SUMMARY:a\r\n"), _calendar("SUMMARY:b\r\nLOCATION:y\r\n"))
+    left, right = _only_pair(_calendar("SUMMARY:a\r\n"), _calendar("SUMMARY:b\r\nLOCATION:y\r\n"))
 
     assert left.summary.value == "a"
     assert right.summary.value == "b"
@@ -23,13 +29,13 @@ def test_diff_lines_are_reachable_by_name():
 
 
 def test_diff_components_are_lists():
-    [(left, right)] = diff(_calendar(_alarm("x")), _calendar(_alarm("y")))
+    left, right = _only_pair(_calendar(_alarm("x")), _calendar(_alarm("y")))
 
     assert left.valarm.description.value == "x"
     assert right.valarm.description.value == "y"
     assert len(left.valarm_list) == 1
 
-    [(left, right)] = diff(_calendar(_alarm("x")), _calendar(""))
+    left, right = _only_pair(_calendar(_alarm("x")), _calendar(""))
 
     assert left.valarm.description.value == "x"
     assert "valarm" not in right.contents
