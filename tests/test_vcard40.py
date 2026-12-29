@@ -150,6 +150,28 @@ def test_types_and_preference(behavior, line, types, preference):
     assert behavior.preferenceOf(card.tel) == preference
 
 
+def test_preferred_address_preserves_list_order():
+    card = _card("ADR;PREF=2:;;First;;;;", "ADR;PREF=1:;;Second;;;;")
+    assert card.adr.value.street == "Second"
+    assert [line.value.street for line in card.adr_list] == ["First", "Second"]
+    card.adr_list[1].params["PREF"] = ["3"]
+    assert card.adr is card.adr_list[0]
+
+
+@pytest.mark.parametrize(
+    "version, first, second, index",
+    [
+        ("4.0", "", ";PREF=100", 1),
+        ("4.0", ";PREF=2", ";PREF=2", 0),
+        ("4.0", "", ";PREF=101", 0),
+        ("3.0", "", ";TYPE=work,pref", 1),
+    ],
+)
+def test_preferred_email(version, first, second, index):
+    card = _card(f"EMAIL{first}:a@example.org", f"EMAIL{second}:b@example.org", version=version)
+    assert card.email is card.email_list[index]
+
+
 # ------------------------------------------------- value types (step 4a)
 
 

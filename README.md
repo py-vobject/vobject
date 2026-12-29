@@ -150,8 +150,9 @@ use &lt;paramname&gt;_paramlist:
 <SUMMARY{'X-RANDOM': ['Random parameter', 'Other param']}This is a note>
 ```
 
-Similar to parameters, If you want to access more than just the first child of a Component, you can access the full list
-of children of a given name by appending _list to the attribute name:
+For repeated vCard properties, an attribute such as `card.adr` returns the most preferred entry.
+The lowest valid `PREF` number wins, with the first entry winning ties or when no preference is set.
+Append `_list` to a component attribute to get all children of that name in their original order:
 
 ```
 >>> cal.add('vevent').add('summary').value = "Second VEVENT"

@@ -698,10 +698,16 @@ class Component(VBase):
         try:
             if name.endswith("_list"):
                 return self.contents[toVName(name, 5)]
-            else:
-                return self.contents[toVName(name)][0]
+            children = self.contents[toVName(name)]
         except KeyError:
             raise AttributeError(name)
+
+        if len(children) > 1:
+            preference = getattr(self.behavior, "preferenceOf", None)
+            if preference and all(isinstance(child, ContentLine) for child in children):
+                # vCard ranks run from 1 to 100. Keep the first line on ties.
+                return min(children, key=lambda line: preference(line) or 101)
+        return children[0]
 
     normal_attributes = ["contents", "name", "behavior", "parentBehavior", "group"]
 
