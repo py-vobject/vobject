@@ -49,6 +49,7 @@ from . import behavior
 from .base import (VObjectError, NativeError, ValidateError, ParseError,
                    Component, ContentLine, get_prodid, logger, registerBehavior,
                    backslashEscape, foldOneLine, isTextValue)
+from .vtimezone import MONTH_DAYS, readRules, replaceRules
 
 
 # ------------------------------- Constants ------------------------------------
@@ -250,8 +251,10 @@ class TimezoneComponent(Component):
                     customSerialize(comp)
                 foldOneLine(buffer, u"END:" + obj.name)
         customSerialize(self)
+        # dateutil would step through every onset to find an offset
+        observances = readRules(buffer.getvalue())
         buffer.seek(0)  # tzical wants to read a stream
-        return tz.tzical(buffer).get()
+        return replaceRules(tz.tzical(buffer).get(), observances)
 
     def settzinfo(self, tzinfo, start=2000, end=2030):
         """
@@ -504,6 +507,10 @@ class RecurringComponent(Component):
         in list(rruleset), although it should.  By default, an RDATE is not
         created in these cases, and count isn't updated, so dateutil may list
         a spurious occurrence.
+
+        Raises ValueError for an invalid rule, including one with an INTERVAL
+        below 1, or a BYMONTH and BYMONTHDAY that never occur.  Other rules may
+        have endless occurrences, or take long to find any.
         """
         rruleset = None
         for name in DATESANDRULES:
@@ -644,6 +651,7 @@ class RecurringComponent(Component):
                         if pair.split('=')[0].upper() != 'UNTIL')
                     rule = rrule.rrulestr(value_without_until,
                                           dtstart=dtstart, ignoretz=ignoretz)
+                    checkRecurrenceRule(rule, value)
                     rule._until = until
 
                     # add the rrule or exrule to the rruleset
@@ -1923,6 +1931,25 @@ def vtimezoneYears(years):
         start = max(VTIMEZONE_MIN_START_YEAR, min(start, min(years) - 1))
         end = max(end, min(max(years), VTIMEZONE_MAX_END_YEAR))
     return start, end
+
+
+def checkRecurrenceRule(rule, text):
+    """
+    Raise ValueError for an event's rule that dateutil would search in vain.
+
+    An INTERVAL below 1 never moves on from DTSTART, and dateutil looks for a
+    date such as 30 February up to the year 9999.  This checks dateutil's
+    parsed rule, not the text, so they can't disagree about what it says.
+    """
+    # Several rules in one value would be read as an rruleset
+    if not isinstance(rule, rrule.rrule) or rule._interval < 1:
+        raise ValueError("Invalid recurrence rule: {0}".format(text[:80]))
+    months = [m for m in rule._bymonth or range(1, 13) if 1 <= m <= 12]
+    longest = max([MONTH_DAYS[m - 1] for m in months] or [0])
+    # Not a day that dateutil took from DTSTART: such rules are cheap to search
+    days = [abs(d) for d in rule._original_rule.get("bymonthday") or ()]
+    if min(days or [1]) > longest:
+        raise ValueError("Recurrence rule never matches: {0}".format(text[:80]))
 
 
 def localUntil(rule, offsetfrom):

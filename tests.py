@@ -6,6 +6,7 @@ import contextlib
 import copy
 import datetime
 import io
+import itertools
 import pickle
 
 import dateutil
@@ -22,7 +23,7 @@ from dateutil.tz import tzutc
 from dateutil.rrule import rrule, rruleset, WEEKLY, MONTHLY
 
 from vobject import VERSION, base, iCalendar
-from vobject import icalendar
+from vobject import icalendar, vtimezone
 
 from vobject.base import __behaviorRegistry as behavior_registry
 from vobject.base import ContentLine, parseLine, ParseError, VObjectError
@@ -2634,6 +2635,191 @@ class TestVtimezoneYears(unittest.TestCase):
                             for r in handler.records))
 
 
+class TestVtimezoneRules(unittest.TestCase):
+    """Which RRULEs a VTIMEZONE may have: dateutil would expand any of them."""
+
+    CALENDAR = (
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nBEGIN:VTIMEZONE\r\nTZID:X\r\n{0}"
+        "BEGIN:DAYLIGHT\r\nDTSTART:19700329T020000\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\r\n"
+        "TZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nEND:DAYLIGHT\r\n"
+        "END:VTIMEZONE\r\nEND:VCALENDAR\r\n"
+    )
+    STANDARD = (
+        "BEGIN:STANDARD\r\nDTSTART:{0}\r\nRRULE{1}\r\n"
+        "TZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\n"
+    )
+    REFUSED = [
+        # frequent
+        "FREQ=SECONDLY",
+        "FREQ=MINUTELY",
+        "FREQ=HOURLY",
+        "FREQ=DAILY",
+        "FREQ=WEEKLY",
+        "FREQ=MONTHLY",
+        "FREQ=SECONDLY;COUNT=1",
+        "FREQ=SECONDLY;UNTIL=19701025T030000Z",
+        "FREQ=SECONDLY;BYMONTH=2;BYMONTHDAY=30",
+        # several onsets a year
+        "FREQ=YEARLY;BYHOUR=%s;BYMINUTE=%s;BYSECOND=%s" % tuple(
+            ",".join(str(i) for i in range(n)) for n in (24, 60, 60)),
+        "FREQ=YEARLY;BYSECOND=0,1",
+        "FREQ=YEARLY;BYDAY=SU",
+        "FREQ=YEARLY;BYMONTH=10;BYDAY=SU",
+        "FREQ=YEARLY;BYMONTH=3,10;BYDAY=-1SU",
+        "FREQ=YEARLY;BYMONTH=10;BYDAY=1SU,2SU",
+        "FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=1,2",
+        "FREQ=YEARLY;BYMONTH=10;BYDAY=SU;BYMONTHDAY=1,8",
+        "FREQ=YEARLY;BYMONTH=10;BYDAY=SU;BYMONTHDAY=1,-1",
+        # never, or perhaps never
+        "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30",
+        "FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=32",
+        "FREQ=YEARLY;BYMONTH=13;BYDAY=1SU",
+        "FREQ=YEARLY;BYMONTH=10;BYDAY=6SU",
+        "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;INTERVAL=2",
+        "FREQ=YEARLY;BYMONTH=2;BYDAY=5SU;INTERVAL=2",
+        "FREQ=YEARLY;BYYEARDAY=366;INTERVAL=2",
+        # out of range or malformed
+        "FREQ=YEARLY;INTERVAL=0",
+        "FREQ=YEARLY;INTERVAL=-1",
+        "FREQ=YEARLY;INTERVAL=" + "9" * 5000,
+        "FREQ=YEARLY;COUNT=0",
+        "FREQ=YEARLY;COUNT=-1",
+        "FREQ=YEARLY;UNTIL=someday",
+        "FREQ=YEARLY;UNTIL=20250230T000000",
+        "FREQ=YEARLY;BYHOUR=24",
+        "FREQ=YEARLY;BYDAY=0SU",
+        "FREQ=YEARLY;FREQ=SECONDLY",
+        "FREQ=YEARLY;X-PART=1",
+        "FREQ=YEARLY;",
+        "BYMONTH=10",
+    ]
+    ACCEPTED = [
+        ("19701025T030000", "FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU"),
+        ("19701025T030000", "freq=yearly;byday=-1su;bymonth=10;wkst=su"),
+        ("19701004T020000", "FREQ=YEARLY;INTERVAL=1;BYDAY=1SU;BYMONTH=10;UNTIL=20061001T020000"),
+        ("19701004T020000", "FREQ=YEARLY;BYMONTH=10;BYDAY=SU;BYSETPOS=1"),
+        ("19701025T020000", "FREQ=YEARLY;BYMONTH=10;BYDAY=SU;BYSETPOS=-1"),
+        ("19701011T020000", "FREQ=YEARLY;BYMONTH=10;BYDAY=SU;BYMONTHDAY=8,9,10,11,12,13,14"),
+        ("19701025T020000", "FREQ=YEARLY;BYMONTH=10;BYDAY=SU;BYMONTHDAY=-1,-2,-3,-4,-5,-6,-7"),
+        ("19701001T000000", "FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=1"),
+        ("19701031T000000", "FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=-1;COUNT=20"),
+        ("19701001T000000", "FREQ=YEARLY"),
+        ("19701001T000000", "FREQ=YEARLY;COUNT=3"),
+        ("19720229T000000", "FREQ=YEARLY"),
+        ("19720229T000000", "FREQ=YEARLY;BYDAY=TU;BYMONTH=2;BYMONTHDAY=29"),
+        ("19701001T000000", "FREQ=YEARLY;INTERVAL=3;UNTIL=20200101"),
+        ("19701001T000000", "FREQ=YEARLY;BYMONTH=10;BYDAY=5SU;INTERVAL=7"),
+        ("19701001T000000", "FREQ=YEARLY;BYYEARDAY=-1"),
+        ("19701001T000000", "FREQ=YEARLY;BYYEARDAY=100,101,102,103,104,105,106;BYDAY=WE"),
+        ("19701001T000000", "FREQ=YEARLY;BYDAY=20MO"),
+        ("19701001T000000", "FREQ=YEARLY;BYDAY=-53TH"),
+        ("19701001T000000", "FREQ=YEARLY;BYMONTH=10;BYDAY=1SU;BYHOUR=2;BYMINUTE=30;BYSECOND=15"),
+    ]
+
+    def read(self, start, rule, times=1):
+        if rule[0] != ";":
+            rule = ":" + rule
+        return base.readOne(self.CALENDAR.format(self.STANDARD.format(start, rule) * times))
+
+    def test_refused(self):
+        for rule in self.REFUSED:
+            with self.assertRaises(ParseError, msg=rule[:60]):
+                self.read("19701025T030000", rule)
+
+    def test_implied_day_that_does_not_exist_is_refused(self):
+        """With no BYMONTHDAY the day is DTSTART's: here the 31st of April."""
+        with self.assertRaises(ParseError):
+            self.read("19700331T000000", "FREQ=YEARLY;BYMONTH=4")
+
+    def test_line_break_in_a_value_is_refused(self):
+        """A decoded value can hold a second RRULE line, which dateutil would read."""
+        with self.assertRaises(ParseError):
+            self.read("19700101T000000",
+                      ";ENCODING=QUOTED-PRINTABLE:FREQ=YEARLY=0D=0ARRULE:FREQ=SECONDLY")
+
+    def test_accepted(self):
+        for start, rule in self.ACCEPTED:
+            tzinfo = self.read(start, rule).vtimezone.tzinfo
+            first = datetime.datetime(1980, 1, 1, tzinfo=tzinfo).utcoffset()
+            self.assertIn(first, (datetime.timedelta(hours=1), datetime.timedelta(hours=2)))
+
+    def test_early_dtstart_is_accepted(self):
+        """Outlook starts its rules in 1601, .NET software in the year 1."""
+        for start in ("16010101T030000", "00010101T030000"):
+            tzinfo = self.read(start, "FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10").vtimezone.tzinfo
+            self.assertEqual(datetime.datetime(2026, 1, 1, tzinfo=tzinfo).utcoffset(), datetime.timedelta(hours=1))
+
+    def test_whole_history(self):
+        """A zone's whole history is accepted, even with no UNTIL."""
+        summer, winter = datetime.timedelta(hours=2), datetime.timedelta(hours=1)
+        for until in (";UNTIL={0}1231T000000Z", ""):
+            text = "".join(
+                "BEGIN:DAYLIGHT\r\nDTSTART:{0}0301T020000\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU{1}\r\n"
+                "TZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nEND:DAYLIGHT\r\n".format(year, until.format(year))
+                + self.STANDARD.format("{0}1001T030000".format(year),
+                                       ":FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU" + until.format(year))
+                for year in range(1850, 2030))
+            tzinfo = base.readOne(self.CALENDAR.format(text)).vtimezone.tzinfo
+            for year in (1851, 1970, 2029):
+                self.assertEqual(tzinfo.utcoffset(datetime.datetime(year, 7, 1)), summer)
+                self.assertEqual(tzinfo.utcoffset(datetime.datetime(year, 12, 1)), winter)
+
+    def test_number_of_rules_is_limited(self):
+        """The calendar's own DAYLIGHT rule counts too."""
+        self.read("19700101T000000", "FREQ=YEARLY", vtimezone.MAX_RULES - 1)
+        with self.assertRaises(ParseError):
+            self.read("19700101T000000", "FREQ=YEARLY", vtimezone.MAX_RULES)
+
+    def test_onsets_match_dateutil(self):
+        """Onsets.before() gives dateutil's answer around every onset."""
+        second = datetime.timedelta(seconds=1)
+        for start, rule in self.ACCEPTED:
+            dtstart = datetime.datetime.strptime(start, "%Y%m%dT%H%M%S")
+            expected = rruleset(cache=True)
+            expected.rrule(rrule_module.rrulestr(rule.upper(), dtstart=dtstart))
+            expected.rdate(dtstart)
+            own = vtimezone.Onsets([vtimezone.YearlyRule(rule, dtstart)], [vtimezone.to_seconds(dtstart)])
+            for onset in list(itertools.islice(expected, 60)):
+                for dt in (onset - second, onset, onset + second, onset + second / 2):
+                    for inc in (False, True):
+                        self.assertEqual(own.before(dt, inc=inc), expected.before(dt, inc=inc), (rule, dt, inc))
+
+    def test_long_count_matches_dateutil(self):
+        for start, rule in (
+            ("19700331T000000", "FREQ=YEARLY;BYMONTH=3;BYDAY=1SU;COUNT=401"),
+            ("00010101T000000", "FREQ=YEARLY;COUNT=5000"),
+            ("00010601T000000", "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;COUNT=500"),
+            ("00010601T000000", "FREQ=YEARLY;BYMONTH=2;BYDAY=5MO;COUNT=300"),
+            ("16010101T000000", "FREQ=YEARLY;INTERVAL=7;BYMONTH=10;BYDAY=5SU;COUNT=450"),
+            ("00010101T000000", "FREQ=YEARLY;INTERVAL=3;COUNT=3000;UNTIL=80000101T000000"),
+            ("19700101T000000", "FREQ=YEARLY;COUNT=9000"),
+            ("19700101T000000", "FREQ=YEARLY;COUNT=1000000000"),
+        ):
+            dtstart = datetime.datetime.strptime(start, "%Y%m%dT%H%M%S")
+            last = list(rrule_module.rrulestr(rule, dtstart=dtstart))[-1]
+            own = vtimezone.YearlyRule(rule, dtstart).before(vtimezone.to_seconds(datetime.datetime.max))
+            self.assertEqual(own, vtimezone.to_seconds(last), rule)
+
+    def test_lookup_cost_does_not_depend_on_dtstart(self):
+        """The onsets between DTSTART and the time asked about aren't computed."""
+        calls = []
+        onset = vtimezone.YearlyRule.onset
+        vtimezone.YearlyRule.onset = lambda self, year: calls.append(year) or onset(self, year)
+        try:
+            tzinfo = self.read("00010101T000000", "FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU").vtimezone.tzinfo
+            del calls[:]
+            offset = tzinfo.utcoffset(datetime.datetime(9998, 1, 15))
+        finally:
+            vtimezone.YearlyRule.onset = onset
+        self.assertEqual(offset, datetime.timedelta(hours=1))
+        self.assertTrue(len(calls) <= 4, calls)
+
+    def test_exceptions_in_a_decoded_value_are_refused(self):
+        for line in ("EXRULE:FREQ=YEARLY", "EXDATE:19701025T030000"):
+            with self.assertRaises(ParseError):
+                self.read("19700101T000000", ";ENCODING=QUOTED-PRINTABLE:FREQ=YEARLY=0D=0A" + line)
+
+
 class TestTzidScoping(unittest.TestCase):
     """
     Tests for ZoneInfo TZID fallback and per-VCALENDAR VTIMEZONE scoping (#155).
@@ -2984,6 +3170,61 @@ class TestTzidScoping(unittest.TestCase):
         after = [dt.utcoffset() for dt in reparsed.vevent.getrruleset()]
         self.assertEqual(before, after)
         self.assertEqual(after[-1], datetime.timedelta(hours=-2))
+
+
+class TestRecurrenceRules(unittest.TestCase):
+    """getrruleset() refuses rules that dateutil would search without end or in vain."""
+
+    REFUSED = [
+        "FREQ=YEARLY;INTERVAL=0",
+        "FREQ=DAILY;INTERVAL=0;COUNT=3",
+        "FREQ=DAILY;INTERVAL=-1",
+        "FREQ=DAILY;INTERVAL=1;INTERVAL=0",
+        "RRULE:INTERVAL=0;FREQ=DAILY",
+        "RRULE:FREQ=DAILY RRULE:INTERVAL=0;FREQ=DAILY",
+        "FREQ=YEARLY;INTERVAL=0;BYMONTH=2;BYMONTHDAY=30",
+        "FREQ=SECONDLY;BYMONTH=2;BYMONTHDAY=30",
+        "FREQ=DAILY;BYMONTH=2;BYMONTHDAY=-30,31",
+        "FREQ=MONTHLY;BYMONTH=4,6,9,11;BYMONTHDAY=31",
+        "FREQ=DAILY;BYMONTHDAY=32",
+        "FREQ=DAILY;BYMONTH=13",
+    ]
+    ACCEPTED = [
+        ("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29", 2000, 2, 29),
+        ("FREQ=YEARLY;BYMONTH=2,3;BYMONTHDAY=30", 2000, 3, 30),
+        ("FREQ=MONTHLY;BYMONTHDAY=-31", 2000, 3, 1),
+        ("FREQ=DAILY;BYMONTHDAY=30,31;BYMONTH=4", 2000, 4, 30),
+        ("FREQ=DAILY;INTERVAL=2", 2000, 1, 30),
+    ]
+
+    @staticmethod
+    def make_event(name, rule):
+        event = iCalendar().add("vevent")
+        event.add("dtstart").value = datetime.datetime(2000, 1, 30, 9)
+        event.add(name).value = rule
+        return event
+
+    def test_refused(self):
+        for rule in self.REFUSED:
+            for name in ("rrule", "exrule"):
+                for add_rdate in (False, True):
+                    event = self.make_event(name, rule)
+                    self.assertRaises(ValueError, event.getrruleset, addRDate=add_rdate)
+
+    def test_accepted(self):
+        for rule, year, month, day in self.ACCEPTED:
+            event = self.make_event("rrule", rule)
+            self.assertEqual(event.getrruleset()[0], datetime.datetime(year, month, day, 9))
+
+    def test_day_taken_from_dtstart(self):
+        """With no BYMONTHDAY, dateutil uses DTSTART's day.  30 February isn't an error then."""
+        event = self.make_event("rrule", "FREQ=YEARLY;BYMONTH=2")
+        self.assertEqual(list(event.getrruleset()), [])
+
+    def test_reading_and_writing_are_unaffected(self):
+        text = self.make_event("rrule", "FREQ=DAILY;INTERVAL=0").serialize(validate=False)
+        self.assertTrue("RRULE:FREQ=DAILY;INTERVAL=0" in text)
+        self.assertEqual(base.readOne(text).rrule.value, "FREQ=DAILY;INTERVAL=0")
 
 
 if __name__ == '__main__':
