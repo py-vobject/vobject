@@ -116,6 +116,28 @@ def test_vtimezone_offset_change_without_dst(tzid, local, offset_hours, make_tzi
     assert local.replace(tzinfo=tzinfo).utcoffset() == datetime.timedelta(hours=offset_hours)
 
 
+@pytest.mark.parametrize("make_tzinfo", [zoneinfo.ZoneInfo, pytz.timezone], ids=["zoneinfo", "pytz"])
+@pytest.mark.parametrize(
+    "tzid, local, offset_hours",
+    [
+        # DST started on the fifth Friday of March 2030, but March 2031 has only four
+        ("Asia/Jerusalem", datetime.datetime(2031, 7, 1, 12), 3),
+        ("Asia/Jerusalem", datetime.datetime(2031, 3, 27, 12), 2),
+        ("Asia/Jerusalem", datetime.datetime(2031, 12, 1, 12), 2),
+        # a transition on an earlier weekday is still counted from the start of the month
+        ("America/Chicago", datetime.datetime(2031, 3, 9, 12), -5),
+        ("America/Chicago", datetime.datetime(2031, 3, 8, 12), -6),
+    ],
+)
+def test_vtimezone_last_rule_on_fifth_weekday(tzid, local, offset_hours, make_tzinfo):
+    """
+    A last transition on a month's fifth weekday recurs in years whose month has only four.
+    """
+    serialized = vobject.icalendar.TimezoneComponent(tzinfo=make_tzinfo(tzid)).serialize()
+    tzinfo = vobject.icalendar.TimezoneComponent.gettzinfo(vobject.readOne(serialized))
+    assert local.replace(tzinfo=tzinfo).utcoffset() == datetime.timedelta(hours=offset_hours)
+
+
 def test_vtimezone_december_dst_start_is_not_standard_time():
     """
     DST that started in December, as in Perth on 2006-12-03, isn't written as standard time.
