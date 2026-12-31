@@ -351,9 +351,11 @@ More Details
   dateutil, and finding an offset no longer steps through every change since
   DTSTART.
   * An observance's RRULE has to be yearly, with at most one onset in a year
-    (as time zones use), and an `INTERVAL` of 1 to 10.  Other rules, and ones
-    that never match, raise `ParseError`, as do more than 1000 rules in one
-    VTIMEZONE.  The years they cover aren't limited.
+    (as time zones use).  Other rules, and ones that never match or can miss
+    more than 40 times in a row, raise `ParseError`, as do more than 1000 rules
+    in one VTIMEZONE.  The years they cover aren't limited.  `BYMONTHDAY=0`,
+    which isn't valid but is found in real calendars, is read as the month's
+    first day.
   * The tzinfo is now a `vobject.vtimezone.VTimezoneInfo`, not a private
     dateutil class.
   * Converting from UTC uses each observance's TZOFFSETFROM.  dateutil could
