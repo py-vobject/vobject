@@ -103,7 +103,6 @@ def test_compatibility_modules():
 
     assert change_tz.change_tz is cli.tz.change_tz
     assert ics_diff.diff is cli.diff.diff
-    assert ics_diff.prettyDiff is cli.diff.prettyDiff
 
 
 @pytest.mark.parametrize(

@@ -80,14 +80,6 @@ def read_objects(path, strict=False):
         raise CommandError(f"{input_name(path)}: {e}") from e
 
 
-def read_one(path, strict=False):
-    """The single object in a file; an error if it holds none."""
-    objects = read_objects(path, strict)
-    if not objects:
-        raise CommandError(f"{input_name(path)}: no iCalendar or vCard object found")
-    return objects[0]
-
-
 def serialize(objects):
     """The objects written out, as bytes."""
     try:

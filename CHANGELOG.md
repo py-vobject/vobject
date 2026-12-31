@@ -407,16 +407,30 @@ More Details
   go to standard error (`-q` hides warnings, `-v` reports progress), and
   the exit status is 2 for an error; `vobject diff` exits with 1 when the
   files differ.  `vobject tz ZONE [FILE ...]` takes the time zone first.  The scripts' code is now in
-  `vobject.cli`; `vobject.ics_diff` and `vobject.change_tz` still import as
-  before.  Library users are unaffected: `import vobject` doesn't load it.
+  `vobject.cli`; `vobject.ics_diff` and `vobject.change_tz` can still be
+  imported.  Library users are unaffected: `import vobject` doesn't load it.
   The old names are deprecated: the `ics_diff` and `change_tz` commands say
   so on stderr, and importing `vobject.ics_diff` or `vobject.change_tz`
   raises `VObjectDeprecationWarning` when deprecation warnings are on.
-* `vobject diff` (and `ics_diff`) reports the events and to-dos that are only
-  in the second file and sort after all those in the first, instead of
-  leaving them out (and, if nothing else differs, saying the files match).
-  It also no longer crashes with `ValueError` when only the second file's
-  event or to-do has a subcomponent, such as a `VALARM`.
+* `vobject diff` (and `ics_diff`) is rewritten, and its results are not
+  compatible with 0.9:
+  * It compares vCards of any version, vCalendar 1.0, every iCalendar
+    component and the calendar's own properties, not only VEVENT and VTODO,
+    and every object in the files, not only the first.  What it left out was
+    taken to match.  A vCard and a calendar can't be compared: exit status 2.
+  * Events are matched by `UID` and `RECURRENCE-ID`, so an event with a new
+    `SEQUENCE` is one changed event, not one removed and one added.  Alarms
+    and repeated properties, such as `ATTENDEE`, are matched by content, not
+    by order.
+  * What is only in the second file is always reported (#290), and no longer
+    fails with `ValueError` for a subcomponent such as a `VALARM`.
+  * `VERSION`, `PRODID`, `DTSTAMP`, order and vCard group names are only
+    compared with `--exact`.  `--ignore NAME` leaves out a property.
+  * `diff()` returns a list of `Change` objects (`kind`, `path`, `name`,
+    `old` and `new`) instead of pairs of components.  `format_changes()`
+    turns them into text, and replaces `prettyDiff()`.  `getSortKey()`,
+    `sortByUID()`, `deleteExtraneous()` and `get_arguments()` are gone from
+    `vobject.ics_diff`.
 * Deprecation warnings for vobject's old names are off by default in 1.0.
   Turn them on with `vobject.deprecation_warnings(True)`, or with the
   environment variable `VOBJECT_DEPRECATION_WARNINGS=1`, to find code that
