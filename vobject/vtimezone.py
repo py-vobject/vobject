@@ -17,23 +17,34 @@ UNTIL.  The number of rules is, but far above what any time zone needs.
 import bisect
 import calendar
 import datetime
+import heapq
 import re
+
+from dateutil import rrule
 
 from .base import ParseError
 
 # Most RRULEs in one VTIMEZONE: every lookup evaluates each of them.  The most
 # complex zones in the Olsen database need 24, and vobject writes up to 109.
 MAX_RULES = 1000
-# With an INTERVAL up to 10, every accepted rule matches in some year
-MAX_INTERVAL = 10
+# Most times in a row that a rule may come round without matching: a lookup has
+# to step back through them.  A yearly rule for 29 February on a Sunday can miss
+# 39 times, from 1888 to 1928.
+MAX_MISSES = 40
 
 WEEKDAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
 MONTH_DAYS = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+# The calendar repeats every 400 years, and has 14 kinds of year: leap or not,
+# starting on each weekday.  This has a year of the same kind for each of the 400.
+_KINDS = {}
+SAME_KIND = [_KINDS.setdefault((calendar.isleap(y), calendar.weekday(y, 1, 1)), y) for y in range(2000, 2400)]
 RULE_PARTS = frozenset(
     "FREQ INTERVAL COUNT UNTIL WKST BYMONTH BYMONTHDAY BYYEARDAY BYDAY BYSETPOS BYHOUR BYMINUTE BYSECOND".split()
 )
 NUMBER_RE = re.compile(r"[+-]?[0-9]{1,4}$")
+ZERO_RE = re.compile(r"[+-]?0+$")
 BYDAY_RE = re.compile(r"([+-]?[0-9]{1,2})?(MO|TU|WE|TH|FR|SA|SU)$")
+POSITIVE_RE = re.compile(r"0{0,9}([1-9][0-9]{0,19})$")
 UNTIL_RE = re.compile(r"([0-9]{8})(?:T([0-9]{6})Z?)?$")
 
 DAY = 86400
@@ -43,6 +54,12 @@ DTSTART_RE = re.compile(r"([0-9]{8})(T|$)")
 def to_seconds(dt):
     """Seconds since 0000-12-31, ignoring any tzinfo.  Unlike datetime, can't overflow."""
     return dt.toordinal() * DAY + dt.hour * 3600 + dt.minute * 60 + dt.second
+
+
+def from_seconds(seconds):
+    """Return the naive datetime that to_seconds() was given, without microseconds."""
+    days, seconds = divmod(seconds, DAY)
+    return datetime.datetime.fromordinal(days) + datetime.timedelta(seconds=seconds)
 
 
 class YearlyRule(object):
@@ -88,8 +105,17 @@ class YearlyRule(object):
 
         if parts.get("FREQ") != "YEARLY" or parts.get("WKST", "MO") not in WEEKDAYS:
             raise self._refusal()
-        self.interval = number("INTERVAL", 1, MAX_INTERVAL, 1)
-        self.count = self._read_count(parts["COUNT"]) if "COUNT" in parts else None
+        if ZERO_RE.match(parts.get("BYMONTHDAY", "")):
+            # Not valid, but some calendars have it.  dateutil reads it as every
+            # day of BYMONTH: only the first of them changes the offset.
+            if "BYMONTH" not in parts or {"BYDAY", "BYYEARDAY", "BYSETPOS", "COUNT"} & set(parts):
+                raise self._refusal()
+            parts["BYMONTHDAY"] = "1"
+        # Either has the same effect from 9999 up, as years end there
+        self.interval = min(self._read_positive(parts.get("INTERVAL", "1")), datetime.MAXYEAR)
+        self.count = self._read_positive(parts["COUNT"]) if "COUNT" in parts else None
+        if self.count is not None and self.count > datetime.MAXYEAR:
+            self.count = None
         self.month = number("BYMONTH", 1, 12, None)
         self.time = (
             number("BYHOUR", 0, 23, start.hour) * 3600
@@ -100,6 +126,7 @@ class YearlyRule(object):
         yeardays = numbers("BYYEARDAY", 1, 366, 7)
         setpos = (numbers("BYSETPOS", 1, 5) or [0])[0]
         self._set_days(parts.get("BYDAY"), monthdays, yeardays, setpos)
+        self._check_matches()
         self.until = self._read_until(parts["UNTIL"]) if "UNTIL" in parts else None
 
     def _refusal(self):
@@ -124,8 +151,7 @@ class YearlyRule(object):
         if yeardays and (monthdays or self.month):
             raise self._refusal()
         if self.nth:
-            # Only a leap year's February has a fifth weekday
-            if self.days or (self.month == 2 and abs(self.nth) == 5 and self.interval > 1):
+            if self.days:
                 raise self._refusal()
             return
         if self.weekday is None:
@@ -139,22 +165,28 @@ class YearlyRule(object):
             raise self._refusal()
         if monthdays and not self.month:
             raise self._refusal()
-        if not yeardays:
-            length = MONTH_DAYS[self.month - 1]
-            if any(abs(d) > length for d in self.days):
-                raise self._refusal()
-            leap_only = self.month == 2 and all(abs(d) == 29 for d in self.days)
-        else:
-            leap_only = all(abs(d) == 366 for d in self.days)
-        if leap_only and self.interval > 1:
-            raise self._refusal()  # may never fall in a leap year
-
-    def _read_count(self, value):
-        """Return COUNT, or None if it is more than there are years."""
-        if not re.match("0*[1-9][0-9]*$", value):
+        if not yeardays and any(abs(d) > MONTH_DAYS[self.month - 1] for d in self.days):
             raise self._refusal()
-        value = value.lstrip("0")
-        return int(value) if len(value) < 5 else None
+
+    def _check_matches(self):
+        """Refuse a rule that never matches, or misses too many times in a row."""
+        matching = {year for year in _KINDS.values() if self.onset(year) is not None}
+        if len(matching) == len(_KINDS):
+            return
+        misses = 0
+        for i in range(400 + MAX_MISSES):
+            if SAME_KIND[(self.start.year + i * self.interval) % 400] in matching:
+                misses = 0
+            else:
+                misses += 1
+                if misses > MAX_MISSES:
+                    raise self._refusal()
+
+    def _read_positive(self, value):
+        match = POSITIVE_RE.match(value)
+        if not match:
+            raise self._refusal()
+        return int(match.group(1))
 
     def _read_until(self, value):
         match = UNTIL_RE.match(value)
@@ -209,6 +241,19 @@ class YearlyRule(object):
             year -= self.interval
         return None
 
+    def onsets(self):
+        """Yield every onset from DTSTART on, in seconds."""
+        if self.count is not None:
+            self._resolve_count()
+        first = to_seconds(self.start)
+        for year in range(self.start.year, datetime.MAXYEAR + 1, self.interval):
+            onset = self.onset(year)
+            if onset is None or onset < first:
+                continue
+            if self.until is not None and onset > self.until:
+                break
+            yield onset
+
     def _resolve_count(self):
         """Replace COUNT with the UNTIL that has the same effect."""
         first, left, year = to_seconds(self.start), self.count, self.start.year
@@ -230,15 +275,27 @@ class YearlyRule(object):
                     break
 
 
-class Onsets(object):
+class Onsets(rrule.rrulebase):
     """
-    An observance's onsets.  This replaces the rruleset that tzical made, and
-    has the one method that its tzinfo uses.
+    An observance's onsets.  This replaces the rruleset that tzical made.
+
+    Its tzinfo only uses before().  Everything else a rruleset can do, such as
+    iterating over it or between(), comes from dateutil's base class and
+    _iter(): other code may look at a VTIMEZONE's onsets, as Radicale does.
     """
 
     def __init__(self, rules, dates):
+        super(Onsets, self).__init__()
         self.rules = rules
         self.dates = sorted(dates)
+
+    def _iter(self):
+        """Yield every onset once, in order, as naive datetimes."""
+        previous = None
+        for onset in heapq.merge(self.dates, *[rule.onsets() for rule in self.rules]):
+            if onset != previous:
+                yield from_seconds(onset)
+            previous = onset
 
     def before(self, dt, inc=False):
         """Return the latest onset before a naive datetime, or also at it if inc is True."""
@@ -252,8 +309,7 @@ class Onsets(object):
         found = [onset for onset in found if onset is not None]
         if not found:
             return None
-        days, seconds = divmod(max(found), DAY)
-        return datetime.datetime.fromordinal(days) + datetime.timedelta(seconds=seconds)
+        return from_seconds(max(found))
 
 
 def readRules(text):

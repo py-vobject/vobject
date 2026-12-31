@@ -2670,14 +2670,17 @@ class TestVtimezoneRules(unittest.TestCase):
         "FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=1,2",
         "FREQ=YEARLY;BYMONTH=10;BYDAY=SU;BYMONTHDAY=1,8",
         "FREQ=YEARLY;BYMONTH=10;BYDAY=SU;BYMONTHDAY=1,-1",
-        # never, or perhaps never
+        # never
         "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30",
         "FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=32",
         "FREQ=YEARLY;BYMONTH=13;BYDAY=1SU",
         "FREQ=YEARLY;BYMONTH=10;BYDAY=6SU",
-        "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;INTERVAL=2",
-        "FREQ=YEARLY;BYMONTH=2;BYDAY=5SU;INTERVAL=2",
-        "FREQ=YEARLY;BYYEARDAY=366;INTERVAL=2",
+        "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;INTERVAL=4",
+        "FREQ=YEARLY;BYMONTH=2;BYDAY=5SU;INTERVAL=4",
+        "FREQ=YEARLY;BYYEARDAY=366;INTERVAL=4",
+        "FREQ=YEARLY;BYMONTH=10;BYDAY=5SU;INTERVAL=400",
+        # more than 40 times in a row without a match
+        "FREQ=YEARLY;BYMONTH=2;BYDAY=5SU;INTERVAL=57",
         # out of range or malformed
         "FREQ=YEARLY;INTERVAL=0",
         "FREQ=YEARLY;INTERVAL=-1",
@@ -2688,6 +2691,10 @@ class TestVtimezoneRules(unittest.TestCase):
         "FREQ=YEARLY;UNTIL=20250230T000000",
         "FREQ=YEARLY;BYHOUR=24",
         "FREQ=YEARLY;BYDAY=0SU",
+        "FREQ=YEARLY;BYMONTHDAY=0",
+        "FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=0,1",
+        "FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=0;BYDAY=SU",
+        "FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=0;COUNT=5",
         "FREQ=YEARLY;FREQ=SECONDLY",
         "FREQ=YEARLY;X-PART=1",
         "FREQ=YEARLY;",
@@ -2709,6 +2716,13 @@ class TestVtimezoneRules(unittest.TestCase):
         ("19720229T000000", "FREQ=YEARLY;BYDAY=TU;BYMONTH=2;BYMONTHDAY=29"),
         ("19701001T000000", "FREQ=YEARLY;INTERVAL=3;UNTIL=20200101"),
         ("19701001T000000", "FREQ=YEARLY;BYMONTH=10;BYDAY=5SU;INTERVAL=7"),
+        ("19701001T000000", "FREQ=YEARLY;INTERVAL=11"),
+        ("19701001T000000", "FREQ=YEARLY;INTERVAL=40;COUNT=5"),
+        ("19701001T000000", "FREQ=YEARLY;INTERVAL=999;BYMONTH=10;BYDAY=-1SU"),
+        ("19701001T000000", "FREQ=YEARLY;INTERVAL=18446744073709551615"),
+        ("19720229T000000", "FREQ=YEARLY;INTERVAL=3"),
+        ("19720229T000000", "FREQ=YEARLY;INTERVAL=4;BYMONTH=2;BYMONTHDAY=29"),
+        ("20000229T000000", "FREQ=YEARLY;INTERVAL=100"),
         ("19701001T000000", "FREQ=YEARLY;BYYEARDAY=-1"),
         ("19701001T000000", "FREQ=YEARLY;BYYEARDAY=100,101,102,103,104,105,106;BYDAY=WE"),
         ("19701001T000000", "FREQ=YEARLY;BYDAY=20MO"),
@@ -2783,6 +2797,35 @@ class TestVtimezoneRules(unittest.TestCase):
                 for dt in (onset - second, onset, onset + second, onset + second / 2):
                     for inc in (False, True):
                         self.assertEqual(own.before(dt, inc=inc), expected.before(dt, inc=inc), (rule, dt, inc))
+
+    def test_onsets_can_be_iterated(self):
+        """Radicale, for one, goes through a VTIMEZONE's onsets."""
+        low, high = datetime.datetime(1971, 1, 1), datetime.datetime(2100, 1, 1)
+        for start, rule in self.ACCEPTED:
+            dtstart = datetime.datetime.strptime(start, "%Y%m%dT%H%M%S")
+            extra = datetime.datetime(1985, 5, 5)
+            expected = rruleset()
+            expected.rrule(rrule_module.rrulestr(rule.upper(), dtstart=dtstart))
+            for date in (extra, dtstart, extra):
+                expected.rdate(date)
+            own = vtimezone.Onsets([vtimezone.YearlyRule(rule, dtstart)],
+                                   [vtimezone.to_seconds(date) for date in (extra, dtstart, extra)])
+            self.assertEqual(list(itertools.islice(own, 60)), list(itertools.islice(expected, 60)), rule)
+            self.assertEqual(own.between(low, high), expected.between(low, high), rule)
+            self.assertEqual(own.after(low), expected.after(low), rule)
+            self.assertEqual(own[0], expected[0], rule)
+
+        # as made from a VTIMEZONE, and to its end
+        tzinfo = self.read("19701025T030000", "FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU;UNTIL=19731231T000000").vtimezone.tzinfo
+        self.assertEqual(sorted([onset.year for onset in itertools.islice(comp.rrule, 5)] for comp in tzinfo._comps),
+                         [[1970, 1971, 1972, 1973], [1970, 1971, 1972, 1973, 1974]])
+
+    def test_bymonthday_0(self):
+        """Not valid, but found in real calendars: the offset changes when the month starts."""
+        tzinfo = self.read("19700101T000000", "FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=0").vtimezone.tzinfo
+        for month, day, hours in ((1, 1, 1), (1, 20, 1), (3, 1, 1), (7, 1, 2), (12, 31, 2)):
+            self.assertEqual(datetime.datetime(2025, month, day, 12, tzinfo=tzinfo).utcoffset(),
+                             datetime.timedelta(hours=hours))
 
     def test_long_count_matches_dateutil(self):
         for start, rule in (
