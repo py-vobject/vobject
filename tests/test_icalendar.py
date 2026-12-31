@@ -192,6 +192,38 @@ def test_string_to_period():
     )
 
 
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("PT1H,PT2H", [datetime.timedelta(hours=1), datetime.timedelta(hours=2)]),
+        ("-PT1H,PT2H", [-datetime.timedelta(hours=1), datetime.timedelta(hours=2)]),
+        ("P1W,PT5M", [datetime.timedelta(weeks=1), datetime.timedelta(minutes=5)]),
+        (
+            "P1DT2H3M4S,PT0S,-P2D",
+            [
+                datetime.timedelta(days=1, hours=2, minutes=3, seconds=4),
+                datetime.timedelta(0),
+                -datetime.timedelta(days=2),
+            ],
+        ),
+    ],
+)
+def test_string_to_durations_comma_separated(value, expected):
+    """
+    Each duration in a list is read on its own (RFC 5545, section 3.3.6).
+    """
+    assert vobject.icalendar.stringToDurations(value) == expected
+
+
+def test_duration_property_with_two_durations():
+    """
+    A DURATION property can only have one duration.
+    """
+    ics = "BEGIN:VEVENT\r\nDURATION:PT1H,PT2H\r\nEND:VEVENT\r\n"
+    with pytest.raises(vobject.base.ParseError, match="DURATION must have a single duration string"):
+        vobject.readOne(ics)
+
+
 def test_timedelta_to_string():
     """
     Test timedelta strings
