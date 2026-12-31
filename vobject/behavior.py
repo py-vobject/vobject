@@ -78,7 +78,10 @@ class Behavior:
             found.  Otherwise log the lack of recognition.
 
         """
-        if not cls.allowGroup and obj.group is not None:
+        # NICKNAME, CATEGORIES, UID and PRODID share iCalendar's behaviors, so
+        # whether a line may have a group also depends on the object it's in.
+        allowGroup = cls.allowGroup or getattr(obj.parentBehavior, "allowGroup", False)
+        if obj.group is not None and not allowGroup:
             raise base.VObjectError(f"{obj} has a group, but this object doesn't support groups")
         if isinstance(obj, base.ContentLine):
             return cls.lineValidate(obj, raiseException, complainUnrecognized)

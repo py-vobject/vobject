@@ -202,6 +202,9 @@ More Details
   `NICKNAME:Johnny\,JQP` (one nickname).  Behaviour change: the value is
   a list even for a single nickname.  A `str` set from code is written as
   one nickname.  vCard 2.1 has no `NICKNAME`, so it's unchanged there.
+* Any vCard property can have a group, as in `item1.NICKNAME:Bob`.  `UID`,
+  `CATEGORIES`, `NICKNAME` and `PRODID` with a group made `serialize()` and
+  `readOne(..., validate=True)` raise `VObjectError`.
 * vCard validation follows each version's rules:
   * vCard 3.0 requires `N` as well as `FN` (RFC 2426 section 5).  When a
     card has no `N`, `serialize()` adds an empty `N:;;;;`, as it adds

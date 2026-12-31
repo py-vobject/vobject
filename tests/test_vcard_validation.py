@@ -5,7 +5,7 @@ import logging
 import pytest
 
 import vobject
-from vobject.base import ValidateError
+from vobject.base import ValidateError, VObjectError
 
 
 def _read(*lines, version="4.0"):
@@ -142,6 +142,35 @@ def test_4_0_member_needs_group():
     assert not _valid(_read("FN:x", "KIND:individual", "MEMBER:urn:uuid:1"))
     assert _valid(_read("FN:x", "KIND:group", "MEMBER:urn:uuid:1"))
     assert _valid(_read("FN:x", "KIND:Group", "MEMBER:urn:uuid:1"))
+
+
+# ----------------------------------------------------------------- groups
+
+
+@pytest.mark.parametrize("version", ["2.1", "3.0", "4.0"])
+@pytest.mark.parametrize("line", ["NICKNAME:Bob", "CATEGORIES:a,b", "UID:urn:uuid:1", "PRODID:x", "NOTE:x"])
+def test_any_property_can_have_a_group(line, version):
+    """RFC 2426 sec. 4, RFC 6350 sec. 3.3: contentline = [group "."] name ..."""
+    lines = ("N:x;;;;", "FN:x", f"item1.{line}", "item1.X-ABLabel:y")
+    card = _read(*lines, version=version)
+    assert _valid(card)
+    text = card.serialize()
+    assert f"\r\nitem1.{line}\r\n" in text
+    assert vobject.readOne(text, validate=True).serialize() == text
+
+
+def test_group_set_from_code():
+    card = vobject.vCard()
+    card.add("fn").value = "x"
+    card.add("nickname", group="item1").value = "Bob"
+    assert "\r\nitem1.NICKNAME:Bob\r\n" in card.serialize()
+
+
+def test_icalendar_still_rejects_groups():
+    calendar = vobject.iCalendar()
+    calendar.add("vevent").add("categories", group="item1").value = ["a"]
+    with pytest.raises(VObjectError, match="doesn't support groups"):
+        calendar.serialize()
 
 
 # ------------------------------------------------------------ value types
