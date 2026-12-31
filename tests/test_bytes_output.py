@@ -188,6 +188,16 @@ def test_object_charset_must_be_ascii_compatible(bad):
         vobject.readOne(_card(b"NOTE:x", version="3.0")).serialize_to_bytes(charset=bad)
 
 
+@pytest.mark.parametrize("charset", ["x-no-such", "undefined", "a\0b"])
+@pytest.mark.parametrize("encoding", ["8BIT", "QUOTED-PRINTABLE", "BASE64"])
+def test_unusable_property_charset_raises_vobjecterror(charset, encoding):
+    card = vobject.readOne(_card(b"NOTE:x"))
+    card.note.params["CHARSET"] = [charset]
+    card.note.params["ENCODING"] = [encoding]
+    with pytest.raises(vobject.base.VObjectError, match="Can't encode NOTE as"):
+        card.serialize_to_bytes()
+
+
 CALENDAR = (
     "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VEVENT\r\nUID:x\r\n"
     "DTSTAMP:20240101T000000Z\r\nDTSTART:20240101T100000Z\r\nSUMMARY:über\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"

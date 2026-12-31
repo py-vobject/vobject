@@ -129,6 +129,24 @@ def test_unknown_charset_falls_back(caplog):
         vobject.readOne(_card(b"NOTE;CHARSET=X-NO-SUCH;ENCODING=8BIT:Caf\xc3\xa9"), validate=True)
 
 
+@pytest.mark.parametrize("charset", [b"undefined", b"a\0b"])
+@pytest.mark.parametrize("encoding,data", [(b"8BIT", b"Caf\xc3\xa9"), (b"QUOTED-PRINTABLE", b"Caf=C3=A9")])
+def test_charset_codec_error_falls_back(charset, encoding, data, caplog):
+    """Python's "undefined" codec raises UnicodeError, and a NUL in the name ValueError."""
+    text = _card(b"NOTE;CHARSET=" + charset + b";ENCODING=" + encoding + b":" + data)
+    assert vobject.readOne(text).note.value == "Café"
+    assert "Can't decode NOTE as" in caplog.text
+    with pytest.raises(vobject.base.ParseError, match="Can't decode NOTE as"):
+        vobject.readOne(text, validate=True)
+
+
+@pytest.mark.parametrize("charset", [b"undefined", b"a\0b"])
+def test_base64_charset_codec_error_keeps_bytes(charset, caplog):
+    card = vobject.readOne(_card(b"NOTE;CHARSET=" + charset + b";ENCODING=BASE64:Q2Fmw6k="))
+    assert card.note.value == "Café".encode()
+    assert "Keeping NOTE as bytes" in caplog.text
+
+
 # -------------------------------------------------------- byte order marks
 
 

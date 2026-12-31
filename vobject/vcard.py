@@ -276,7 +276,7 @@ def isUtf8OrAscii(charset):
     """Return True if charset names UTF-8 or ASCII (any spelling)."""
     try:
         return codecs.lookup(charset).name in ("utf-8", "ascii")
-    except LookupError:
+    except (LookupError, ValueError):
         return False
 
 
@@ -318,7 +318,7 @@ class VCardTextBehavior(behavior.Behavior):
                 if charset and not cls.isBinary:
                     try:
                         line.value = line.value.decode(charset)
-                    except (LookupError, UnicodeDecodeError) as ex:
+                    except (LookupError, ValueError) as ex:
                         logger.warning("Keeping %s as bytes: can't decode it as %s: %s", line.name, charset, ex)
             elif isTextValue(line):
                 line.value = stringToTextValues(line.value, listSeparator=None)[0]
@@ -333,7 +333,11 @@ class VCardTextBehavior(behavior.Behavior):
             if encodings.transferEncoding(line) == encodings.BASE64:
                 value = line.value
                 if not isinstance(value, bytes):
-                    value = value.encode(getattr(line, "charset_param", None) or "utf-8")
+                    charset = getattr(line, "charset_param", None) or "utf-8"
+                    try:
+                        value = value.encode(charset)
+                    except (LookupError, ValueError) as ex:
+                        raise VObjectError(f"Can't encode {line.name} as {charset}: {ex}", line.lineNumber) from ex
                 line.value = encodings.encodeTransfer(value, encodings.BASE64)
             elif isTextValue(line):
                 line.value = escapeText(line, line.value)

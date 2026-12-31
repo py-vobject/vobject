@@ -139,7 +139,7 @@ def decodeText(data, charset, chain, line, strict=False, object_charset=None):
     if charset:
         try:
             return data.decode(charset)
-        except (LookupError, UnicodeDecodeError) as ex:
+        except (LookupError, ValueError) as ex:
             if strict:
                 from .base import ParseError  # pylint: disable=import-outside-toplevel,cyclic-import
 
@@ -214,7 +214,7 @@ def encodeQuotedPrintable(line, value, default_charset="utf-8"):
     charset = line.params.get("CHARSET", [default_charset])[0]
     try:
         data = value if isinstance(value, bytes) else str(value).encode(charset)
-    except (LookupError, UnicodeEncodeError) as ex:
+    except (LookupError, ValueError) as ex:
         from .base import VObjectError  # pylint: disable=import-outside-toplevel,cyclic-import
 
         raise VObjectError(f"Can't encode {line.name} as {charset}: {ex}", line.lineNumber) from ex

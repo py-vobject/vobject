@@ -61,6 +61,10 @@ More Details
     `CHARSET` can't encode raises `VObjectError`.  In vCard 3.0, which
     doesn't allow quoted-printable, `serialize()` still writes the value
     plain.
+  * `CHARSET=undefined`, or a `CHARSET` with a NUL in it, is handled like
+    any other unusable `CHARSET`, instead of raising `UnicodeError` or
+    `ValueError`.  Writing a base64 text value with an unknown `CHARSET`
+    raises `VObjectError` instead of `LookupError`.
 * vCard `ENCODING` parameters are checked and written per version.
   * `serialize()` writes each version's own spelling: in 3.0,
     `ENCODING=B`, `ENCODING=BASE64` and Apple's bare `BASE64` are written
