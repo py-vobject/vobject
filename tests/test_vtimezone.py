@@ -119,6 +119,57 @@ def test_vtimezone_offset_change_without_dst(tzid, local, offset_hours, make_tzi
 @pytest.mark.parametrize(
     "tzid, local, offset_hours",
     [
+        # Morocco paused DST for Ramadan, from 2015-06-14 to 2015-07-19
+        ("Africa/Casablanca", datetime.datetime(2015, 5, 1, 12), 1),
+        ("Africa/Casablanca", datetime.datetime(2015, 7, 1, 12), 0),
+        ("Africa/Casablanca", datetime.datetime(2015, 9, 1, 12), 1),
+        ("Africa/Casablanca", datetime.datetime(2015, 12, 1, 12), 0),
+        # so did Egypt, from 2014-06-26 to 2014-07-31, in its only year of DST
+        ("Africa/Cairo", datetime.datetime(2014, 6, 1, 12), 3),
+        ("Africa/Cairo", datetime.datetime(2014, 7, 15, 12), 2),
+        ("Africa/Cairo", datetime.datetime(2014, 9, 1, 12), 3),
+        ("Africa/Cairo", datetime.datetime(2015, 7, 1, 12), 2),
+        # Perth started DST on 2006-12-03
+        ("Australia/Perth", datetime.datetime(2006, 11, 1, 12), 8),
+        ("Australia/Perth", datetime.datetime(2006, 12, 15, 12), 9),
+        ("Australia/Perth", datetime.datetime(2007, 7, 1, 12), 8),
+        ("Australia/Perth", datetime.datetime(2008, 1, 15, 12), 9),
+    ],
+)
+def test_vtimezone_irregular_year(tzid, local, offset_hours, make_tzinfo):
+    """
+    Every transition of a year with more than two, or with one in December, is kept.
+    """
+    serialized = vobject.icalendar.TimezoneComponent(tzinfo=make_tzinfo(tzid)).serialize()
+    tzinfo = vobject.icalendar.TimezoneComponent.gettzinfo(vobject.readOne(serialized))
+    assert local.replace(tzinfo=tzinfo).utcoffset() == datetime.timedelta(hours=offset_hours)
+
+
+@pytest.mark.parametrize("tzid", ["Africa/Casablanca", "America/Asuncion", "America/Ciudad_Juarez"])
+def test_event_in_irregular_year_keeps_its_instant(tzid):
+    """
+    Events are read back at the same instant, whichever rules the installed time zone data has.
+
+    With 2026f, Morocco changes its offset three times in 2026.  Paraguay and
+    Ciudad Juarez changed their standard time in a year with DST.
+    """
+    try:
+        tzinfo = zoneinfo.ZoneInfo(tzid)
+    except zoneinfo.ZoneInfoNotFoundError:
+        pytest.skip(f"no {tzid} in the installed time zone data")
+    for year in range(2021, 2028):
+        for month in range(1, 13):
+            start = datetime.datetime(year, month, 7, 12, tzinfo=tzinfo)
+            cal = vobject.iCalendar()
+            cal.add("vevent").add("dtstart").value = start
+            read = vobject.readOne(cal.serialize()).vevent.dtstart.value
+            assert read.astimezone(datetime.timezone.utc) == start.astimezone(datetime.timezone.utc)
+
+
+@pytest.mark.parametrize("make_tzinfo", [zoneinfo.ZoneInfo, pytz.timezone], ids=["zoneinfo", "pytz"])
+@pytest.mark.parametrize(
+    "tzid, local, offset_hours",
+    [
         # DST started on the fifth Friday of March 2030, but March 2031 has only four
         ("Asia/Jerusalem", datetime.datetime(2031, 7, 1, 12), 3),
         ("Asia/Jerusalem", datetime.datetime(2031, 3, 27, 12), 2),
