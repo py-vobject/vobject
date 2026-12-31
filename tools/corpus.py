@@ -75,6 +75,7 @@ SOURCES = (
         "f92bb9c9c5ba615e8c1bc18489cceb60abe684d4",
         ("zoneinfo", "test-data/zoneinfo2025c", "test-data/zoneinfo2025c-pure"),
     ),
+    ("radicale", "Kozea/Radicale", "eefeb5e5cfc056c323f84cdddb3bd2b6be819fe4", ()),
     (
         "recurring-ical-events",
         "niccokunzmann/python-recurring-ical-events",
