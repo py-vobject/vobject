@@ -90,6 +90,8 @@ def diff(left, right):
                     if matchResult is not None:
                         output.append(matchResult)
 
+        # What's left on the right sorts after everything on the left.
+        output.extend((None, comp) for comp in rightList[rightIndex:])
         return output
 
     def newComponent(name, body):  # pylint:disable=unused-variable
@@ -125,7 +127,7 @@ def diff(left, right):
         for key in rightChildKeys:
             if key not in leftChildKeys:
                 if isinstance(rightComp.contents[key][0], vobject.base.Component):
-                    differentComponents[key] = ([], rightComp.contents[key])
+                    differentComponents[key] = [(None, comp) for comp in rightComp.contents[key]]
                 else:
                     differentContentLines.append(([], rightComp.contents[key]))
 
