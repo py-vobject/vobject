@@ -1325,8 +1325,21 @@ class Photo(VCardBinaryBehavior):
 registerBehavior(Photo)
 
 
+def dropEmptyEnd(values):
+    """
+    Return values without the empty strings at its end, but keep the first.
+
+    In a structured value they say nothing: "ORG:Acme;" has no unit, and the
+    given name in "N:Doe;Jo,;;;" is just "Jo".
+    """
+    end = len(values)
+    while end > 1 and values[end - 1] == "":
+        end -= 1
+    return values[:end]
+
+
 def toListOrString(string):
-    stringList = stringToTextValues(string)
+    stringList = dropEmptyEnd(stringToTextValues(string))
     if len(stringList) == 1:
         return stringList[0]
     else:
@@ -1337,7 +1350,8 @@ def splitFields(string):
     """
     Return a list of strings or lists from a Name or Address.
     """
-    return [toListOrString(i) for i in stringToTextValues(string, listSeparator=";", charList=";")]
+    fields = dropEmptyEnd(stringToTextValues(string, listSeparator=";", charList=";"))
+    return [toListOrString(field) for field in fields]
 
 
 def splitComponents(string):
@@ -1347,10 +1361,8 @@ def splitComponents(string):
     For ORG (in every version) and vCard 2.1's N and ADR, whose components
     aren't lists.
     """
-    return [
-        stringToTextValues(i, listSeparator=None)[0]
-        for i in stringToTextValues(string, listSeparator=";", charList=";")
-    ]
+    components = dropEmptyEnd(stringToTextValues(string, listSeparator=";", charList=";"))
+    return [stringToTextValues(component, listSeparator=None)[0] for component in components]
 
 
 def toList(stringOrList):
