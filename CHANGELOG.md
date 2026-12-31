@@ -133,6 +133,8 @@ More Details
   several PERIOD values; only the first was used (#211, #220).
 * `getrruleset()` includes the day of a DATE-valued UNTIL when DTSTART is a
   floating DATE-TIME, as it does when DTSTART has a timezone.
+* A VTIMEZONE generated for a `datetime.timezone` has a STANDARD component.
+  It had only a DAYLIGHT one, which says that DST always applies.
 * `getrruleset()` no longer raises `ValueError` for some HOURLY, MINUTELY
   and SECONDLY rules depending on the time of day it runs:
   `FREQ=HOURLY;INTERVAL=2;BYHOUR=8,10,12` failed at odd hours, and

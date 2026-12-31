@@ -2595,7 +2595,8 @@ def includes_dst_offset(tz_info: datetime.tzinfo, dt: datetime.datetime) -> bool
         raise ValueError("Must use naive datetime for 'dt' parameter")
 
     try:
-        return tz_info.dst(dt) != ZERO_DELTA
+        # None, as datetime.timezone returns, means that DST isn't known to apply
+        return tz_info.dst(dt) not in (None, ZERO_DELTA)
     except pytz.NonExistentTimeError:
         return True  # entering daylight time
     except pytz.AmbiguousTimeError:
@@ -2613,8 +2614,7 @@ def omits_dst_offset(tz_info: datetime.tzinfo, dt: datetime.datetime) -> bool:
         raise ValueError("Must use naive datetime for 'dt' parameter")
 
     try:
-        delta = tz_info.dst(dt)
-        return delta == ZERO_DELTA
+        return tz_info.dst(dt) in (None, ZERO_DELTA)
     except pytz.NonExistentTimeError:
         return False  # entering daylight time
     except pytz.AmbiguousTimeError:
