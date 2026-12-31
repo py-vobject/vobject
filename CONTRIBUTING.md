@@ -69,6 +69,68 @@ yourself).
    tox -p
    ```
 
+Testing with Other Projects
+---------------------------
+Our own tests don't show how a change affects the projects that use
+vObject.  Before a release, run these two suites as well.  They're also
+worth running for any change to parsing, serializing, recurrence or time
+zones.
+
+Neither is ours, and both may already have failures that aren't related
+to your change.  Run them with the latest vObject release first, and
+compare the results.  In the commands, `/path/to/vobject` is your clone
+of this repository.
+
+### Radicale
+[Radicale](https://github.com/Kozea/Radicale) is a CalDAV and CardDAV
+server that uses vObject for all its parsing, including some parts that
+aren't documented.  Its tests take about a minute:
+```
+git clone https://github.com/Kozea/Radicale
+cd Radicale
+uv venv --python 3.13
+uv pip install -e '.[test]' pytest-xdist
+uv pip install --reinstall-package vobject /path/to/vobject
+uv run --no-sync pytest -n auto radicale
+```
+
+Repeat the last two commands after each change to vObject.  To get the
+results for a release, use e.g. `vobject==0.9.14` instead of the path.
+Test both Radicale's latest release (check out its tag) and its _master_
+branch.
+
+### NorfairKing/ical
+[ical](https://github.com/NorfairKing/ical) is a Haskell iCalendar
+library.  Its interoperability tests generate random calendars, have
+vObject parse and serialize them, and check that they still mean the
+same.  They need [Nix](https://nixos.org/download/), and the first run
+downloads and builds a lot.
+
+They start vObject with a program called `python-vobject-echo`.  To test
+your clone rather than the version that Nix provides, put your own
+`python-vobject-echo` in an empty directory, and make it executable:
+```
+#!/bin/sh
+exec env -u PYTHONPATH uv run -q --no-project --with-editable /path/to/vobject \
+    python /path/to/ical/ical-interop-test/interop-packages/python/vobject/echo.py
+```
+
+Then put that directory first on the `PATH` inside the Nix shell:
+```
+git clone https://github.com/NorfairKing/ical
+cd ical
+nix develop
+export PATH=/path/to/that/directory:$PATH
+cabal test ical-interop-test --test-options="PythonVobjectInterop"
+```
+
+The suite lists the vObject bugs it knows about, as "exclusions" in
+`ical-interop-test/src/ICal/Interop/PythonVobject.hs`.  A failure in
+"needs the exclusion" can therefore be good news: vObject may no longer
+have that bug, or may now raise an error where it used to hang.  Other
+failures are more likely to be a problem in vObject.  Add e.g.
+`--seed 3` to the test options to try other calendars.
+
 Submitting Changes
 ------------------
 Open PRs against _master_.  If a fix is also needed in 0.9.x, say so
@@ -83,6 +145,7 @@ Release Process
 - Run tests with CPython 2.7
 - Run tests with current minimum supported CPython 3
 - Run tests with current latest CPython 3
+- Run the Radicale and ical tests (see "Testing with Other Projects")
 - Update CHANGELOG.md
 - Check VERSION in vobject/base.py
 - Tag release like "v0.9.x"
@@ -94,4 +157,5 @@ Release Process
 
 1.x and later branches
 - Run tests with `tox -p`
+- Run the Radicale and ical tests (see "Testing with Other Projects")
 - TBC
