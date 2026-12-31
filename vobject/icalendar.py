@@ -1335,8 +1335,12 @@ class VCalendar2_0(VCalendarComponentBehavior):
             tzid = toUnicode(tzid)
             if tzid != "UTC" and tzid not in oldtzids:
                 tzinfo = getTzid(tzid)
+                if tzinfo is None:
+                    # An empty VTIMEZONE would be invalid.  The property may not
+                    # even be a date-time: then its TZID has no meaning.
+                    continue
                 start, end = vtimezoneYears(tzidYears.get(tzid, ()))
-                if tzinfo is None or (start, end) == (VTIMEZONE_START_YEAR, VTIMEZONE_END_YEAR):
+                if (start, end) == (VTIMEZONE_START_YEAR, VTIMEZONE_END_YEAR):
                     obj.add(TimezoneComponent(tzinfo=tzinfo))
                 else:
                     vtimezone = TimezoneComponent()
@@ -1646,7 +1650,7 @@ class VJournal(RecurringBehavior):
         "DTSTART": (0, 1, None),  # min, max, behaviorRegistry id
         "CLASS": (0, 1, None),
         "CREATED": (0, 1, None),
-        "DESCRIPTION": (0, 1, None),
+        "DESCRIPTION": (0, None, None),
         "LAST-MODIFIED": (0, 1, None),
         "ORGANIZER": (0, 1, None),
         "DTSTAMP": (1, 1, None),
@@ -1716,6 +1720,7 @@ class VAlarm(VCalendarComponentBehavior):
         "DURATION": (0, 1, None),
         "REPEAT": (0, 1, None),
         "DESCRIPTION": (0, 1, None),
+        "ATTENDEE": (0, None, None),
     }
 
     @staticmethod
@@ -2319,6 +2324,7 @@ def stringToDateTime(s, tzinfo=None, strict=False):
         raise ParseError(f"'{s}' is not a valid DATE-TIME")
     if strict and year == 0:
         raise ParseError(f"'{s}' is not a valid DATE-TIME")
+    # Google Calendar has written a year of 0 in real feeds
     year = year or 2000
     if second == 60:
         # A positive leap second.  datetime can't hold one, and RFC 5545 3.3.12
@@ -2338,6 +2344,8 @@ escapableCharList = '\\;,Nn"'
 def stringToTextValues(s, listSeparator=",", charList=None, strict=False):
     """
     Returns list of strings.
+
+    Empty values are kept, wherever they are: "a," is ["a", ""].
     """
     if charList is None:
         charList = escapableCharList
@@ -2394,9 +2402,7 @@ def stringToTextValues(s, listSeparator=",", charList=None, strict=False):
                 current.append("\\" + char)
 
         elif state == "end":  # an end state
-            if current or not results:
-                current = "".join(current)
-                results.append(current)
+            results.append("".join(current))
             return results
 
         elif state == "error":  # an end state

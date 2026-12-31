@@ -341,6 +341,18 @@ More Details
   `allowQP=True` is now linear rather than quadratic in the number of
   folded lines (#158).  Input whose first line is only whitespace no
   longer raises `IndexError`.
+* Fix values that NorfairKing/ical's interoperability tests found were
+  changed or refused.
+  * A TZID parameter whose time zone isn't found no longer makes
+    `serialize()` raise `ValidateError`, as it did unless it was on a
+    property like DTSTART.  No VTIMEZONE is written for it.
+  * A VJOURNAL may have more than one DESCRIPTION.
+  * An empty last value in `CATEGORIES`, `RESOURCES`, `NICKNAME` or
+    `REQUEST-STATUS` is kept: `CATEGORIES:a,` is read as `["a", ""]`.
+    Empty units at the end of an `ORG` are still dropped, now all of them:
+    `ORG:Acme;;` is read as `["Acme"]`.
+  * A comma in the address of a VALARM's ATTENDEE is no longer written
+    with a backslash.
 * An empty-valued parameter (like 'CN=;') is now preserved, rather
   than being converted to a 2.1-style singleton param.  Special
   handling for TZID is removed, and an empty ENCODING is treated as no
