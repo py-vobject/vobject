@@ -1055,6 +1055,11 @@ class MultiDateBehavior(behavior.Behavior):
         tzinfo = getTzid(getattr(obj, "tzid_param", None))
         valueParam = getattr(obj, "value_param", "DATE-TIME").upper()
         valTexts = obj.value.split(",")
+        if valueParam == "DATE-TIME" and all(re.fullmatch(r"\s*[0-9]{8}\s*", x) for x in valTexts):
+            # Some clients write dates without VALUE=DATE.  Read them anyway,
+            # as DTSTART and the other single dates are.
+            valTexts = [x.strip() for x in valTexts]
+            valueParam = "DATE"
         if valueParam == "DATE":
             obj.value = [stringToDate(x) for x in valTexts]
         elif valueParam == "DATE-TIME":

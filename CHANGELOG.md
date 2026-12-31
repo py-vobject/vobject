@@ -509,6 +509,9 @@ More Details
 * `change_tz` with an unknown time zone name, such as a misspelled
   `Europe/Berln`, now exits with an error.  It used to convert the events
   to the computer's local time zone.
+* Dates in EXDATE and RDATE are read without `VALUE=DATE`, as in
+  `EXDATE:20260202`, instead of raising `ParseError`.  DTSTART and the other
+  single dates already were.  `validate=True` still rejects them.
 * With `ignoreUnreadable=True`, the text of a skipped line is no longer
   logged at ERROR level, as it may be personal data.  Only the line number
   is; the text, cut to 100 characters, is logged at DEBUG (#265).
