@@ -17,7 +17,10 @@ UNTIL.  The number of rules is, but far above what any time zone needs.
 import bisect
 import calendar
 import datetime
+import heapq
 import re
+
+from dateutil import rrule
 
 from .base import ParseError
 
@@ -33,6 +36,7 @@ RULE_PARTS = frozenset(
     "FREQ INTERVAL COUNT UNTIL WKST BYMONTH BYMONTHDAY BYYEARDAY BYDAY BYSETPOS BYHOUR BYMINUTE BYSECOND".split()
 )
 NUMBER_RE = re.compile(r"[+-]?[0-9]{1,4}$")
+ZERO_RE = re.compile(r"[+-]?0+$")
 BYDAY_RE = re.compile(r"([+-]?[0-9]{1,2})?(MO|TU|WE|TH|FR|SA|SU)$")
 UNTIL_RE = re.compile(r"([0-9]{8})(?:T([0-9]{6})Z?)?$")
 
@@ -43,6 +47,12 @@ DTSTART_RE = re.compile(r"([0-9]{8})(T|$)")
 def to_seconds(dt):
     """Seconds since 0000-12-31, ignoring any tzinfo.  Unlike datetime, can't overflow."""
     return dt.toordinal() * DAY + dt.hour * 3600 + dt.minute * 60 + dt.second
+
+
+def from_seconds(seconds):
+    """Return the naive datetime that to_seconds() was given, without microseconds."""
+    days, seconds = divmod(seconds, DAY)
+    return datetime.datetime.fromordinal(days) + datetime.timedelta(seconds=seconds)
 
 
 class YearlyRule(object):
@@ -88,6 +98,12 @@ class YearlyRule(object):
 
         if parts.get("FREQ") != "YEARLY" or parts.get("WKST", "MO") not in WEEKDAYS:
             raise self._refusal()
+        if ZERO_RE.match(parts.get("BYMONTHDAY", "")):
+            # Not valid, but some calendars have it.  dateutil reads it as every
+            # day of BYMONTH: only the first of them changes the offset.
+            if "BYMONTH" not in parts or {"BYDAY", "BYYEARDAY", "BYSETPOS", "COUNT"} & set(parts):
+                raise self._refusal()
+            parts["BYMONTHDAY"] = "1"
         self.interval = number("INTERVAL", 1, MAX_INTERVAL, 1)
         self.count = self._read_count(parts["COUNT"]) if "COUNT" in parts else None
         self.month = number("BYMONTH", 1, 12, None)
@@ -209,6 +225,19 @@ class YearlyRule(object):
             year -= self.interval
         return None
 
+    def onsets(self):
+        """Yield every onset from DTSTART on, in seconds."""
+        if self.count is not None:
+            self._resolve_count()
+        first = to_seconds(self.start)
+        for year in range(self.start.year, datetime.MAXYEAR + 1, self.interval):
+            onset = self.onset(year)
+            if onset is None or onset < first:
+                continue
+            if self.until is not None and onset > self.until:
+                break
+            yield onset
+
     def _resolve_count(self):
         """Replace COUNT with the UNTIL that has the same effect."""
         first, left, year = to_seconds(self.start), self.count, self.start.year
@@ -230,15 +259,27 @@ class YearlyRule(object):
                     break
 
 
-class Onsets(object):
+class Onsets(rrule.rrulebase):
     """
-    An observance's onsets.  This replaces the rruleset that tzical made, and
-    has the one method that its tzinfo uses.
+    An observance's onsets.  This replaces the rruleset that tzical made.
+
+    Its tzinfo only uses before().  Everything else a rruleset can do, such as
+    iterating over it or between(), comes from dateutil's base class and
+    _iter(): other code may look at a VTIMEZONE's onsets, as Radicale does.
     """
 
     def __init__(self, rules, dates):
+        super(Onsets, self).__init__()
         self.rules = rules
         self.dates = sorted(dates)
+
+    def _iter(self):
+        """Yield every onset once, in order, as naive datetimes."""
+        previous = None
+        for onset in heapq.merge(self.dates, *[rule.onsets() for rule in self.rules]):
+            if onset != previous:
+                yield from_seconds(onset)
+            previous = onset
 
     def before(self, dt, inc=False):
         """Return the latest onset before a naive datetime, or also at it if inc is True."""
@@ -252,8 +293,7 @@ class Onsets(object):
         found = [onset for onset in found if onset is not None]
         if not found:
             return None
-        days, seconds = divmod(max(found), DAY)
-        return datetime.datetime.fromordinal(days) + datetime.timedelta(seconds=seconds)
+        return from_seconds(max(found))
 
 
 def readRules(text):
