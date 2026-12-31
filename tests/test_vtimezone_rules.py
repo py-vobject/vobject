@@ -64,14 +64,17 @@ REFUSED = [
     "FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=1,2",
     "FREQ=YEARLY;BYMONTH=10;BYDAY=SU;BYMONTHDAY=1,8",
     "FREQ=YEARLY;BYMONTH=10;BYDAY=SU;BYMONTHDAY=1,-1",
-    # never, or perhaps never
+    # never
     "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30",
     "FREQ=YEARLY;BYMONTH=10;BYMONTHDAY=32",
     "FREQ=YEARLY;BYMONTH=13;BYDAY=1SU",
     "FREQ=YEARLY;BYMONTH=10;BYDAY=6SU",
-    "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;INTERVAL=2",
-    "FREQ=YEARLY;BYMONTH=2;BYDAY=5SU;INTERVAL=2",
-    "FREQ=YEARLY;BYYEARDAY=366;INTERVAL=2",
+    "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;INTERVAL=4",
+    "FREQ=YEARLY;BYMONTH=2;BYDAY=5SU;INTERVAL=4",
+    "FREQ=YEARLY;BYYEARDAY=366;INTERVAL=4",
+    "FREQ=YEARLY;BYMONTH=10;BYDAY=5SU;INTERVAL=400",
+    # more than 40 times in a row without a match
+    "FREQ=YEARLY;BYMONTH=2;BYDAY=5SU;INTERVAL=57",
     # out of range or malformed
     "FREQ=YEARLY;INTERVAL=0",
     "FREQ=YEARLY;INTERVAL=-1",
@@ -82,6 +85,10 @@ REFUSED = [
     "FREQ=YEARLY;UNTIL=20250230T000000",
     "FREQ=YEARLY;BYHOUR=24",
     "FREQ=YEARLY;BYDAY=0SU",
+    "FREQ=YEARLY;BYMONTHDAY=0",
+    "FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=0,1",
+    "FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=0;BYDAY=SU",
+    "FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=0;COUNT=5",
     "FREQ=YEARLY;FREQ=SECONDLY",
     "FREQ=YEARLY;X-PART=1",
     "FREQ=YEARLY;",
@@ -153,6 +160,13 @@ ACCEPTED = [
     ("19720229T000000", "FREQ=YEARLY;BYDAY=TU;BYMONTH=2;BYMONTHDAY=29"),
     ("19701001T000000", "FREQ=YEARLY;INTERVAL=3;UNTIL=20200101"),
     ("19701001T000000", "FREQ=YEARLY;BYMONTH=10;BYDAY=5SU;INTERVAL=7"),
+    ("19701001T000000", "FREQ=YEARLY;INTERVAL=11"),
+    ("19701001T000000", "FREQ=YEARLY;INTERVAL=40;COUNT=5"),
+    ("19701001T000000", "FREQ=YEARLY;INTERVAL=999;BYMONTH=10;BYDAY=-1SU"),
+    ("19701001T000000", "FREQ=YEARLY;INTERVAL=18446744073709551615"),
+    ("19720229T000000", "FREQ=YEARLY;INTERVAL=3"),
+    ("19720229T000000", "FREQ=YEARLY;INTERVAL=4;BYMONTH=2;BYMONTHDAY=29"),
+    ("20000229T000000", "FREQ=YEARLY;INTERVAL=100"),
     ("19701001T000000", "FREQ=YEARLY;BYYEARDAY=-1"),
     ("19701001T000000", "FREQ=YEARLY;BYYEARDAY=100,101,102,103,104,105,106;BYDAY=WE"),
     ("19701001T000000", "FREQ=YEARLY;BYDAY=20MO"),
@@ -198,6 +212,17 @@ def test_long_count_matches_dateutil(start, rule):
     assert YearlyRule(rule, dtstart).before(to_seconds(datetime.datetime.max)) == to_seconds(last)
 
 
+@pytest.mark.parametrize("month, day, hours", [(1, 1, 1), (1, 20, 1), (3, 1, 1), (7, 1, 2), (12, 31, 2)])
+def test_bymonthday_0(month, day, hours):
+    """
+    Not valid, but found in real calendars: the offset changes when the month starts.
+    """
+    cal = vobject.readOne(with_rule("FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=0", "19700101T000000"))
+    tzinfo = cal.vtimezone.tzinfo
+    offset = datetime.datetime(2025, month, day, 12, tzinfo=tzinfo).utcoffset()
+    assert offset == datetime.timedelta(hours=hours)
+
+
 def test_refused_with_quoted_printable_line_break():
     with pytest.raises(vobject.base.ParseError):
         vobject.readOne(with_rule(";ENCODING=QUOTED-PRINTABLE:FREQ=YEARLY=0D=0ARRULE:FREQ=SECONDLY"))
@@ -209,8 +234,8 @@ def test_lookup_cost_does_not_depend_on_dtstart(monkeypatch):
     onset = YearlyRule.onset
     monkeypatch.setattr(YearlyRule, "onset", lambda self, year: calls.append(year) or onset(self, year))
     cal = vobject.readOne(with_rule("FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU", start="00010101T000000"))
-    assert not calls
     tzinfo = cal.vevent.dtstart.value.tzinfo
+    calls.clear()  # reading it checks that the rule matches in some year
     assert datetime.datetime(9998, 1, 15, tzinfo=tzinfo).utcoffset() == ONE_HOUR
     assert len(calls) <= 4
 
