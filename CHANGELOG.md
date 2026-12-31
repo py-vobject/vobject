@@ -340,6 +340,24 @@ More Details
   than being converted to a 2.1-style singleton param.  Special
   handling for TZID is removed, and an empty ENCODING is treated as no
   encoding (an left out by a conforming serialization) (#225)
+* Security: a small VTIMEZONE could use unbounded time and memory, with an
+  RRULE describing an enormous number of time zone changes, such as
+  `FREQ=SECONDLY`.  VTIMEZONEs are now read by vobject itself instead of by
+  dateutil, and finding an offset no longer steps through every change since
+  DTSTART.
+  * An observance's RRULE has to be yearly, with at most one onset in a year
+    (as time zones use), and an `INTERVAL` of 1 to 10.  Other rules, and ones
+    that never match, raise `ParseError`, as do more than 1000 rules in one
+    VTIMEZONE.  The years they cover aren't limited.
+  * The tzinfo is now a `vobject.vtimezone.VTimezoneInfo`, not a private
+    dateutil class.
+  * Converting from UTC uses each observance's TZOFFSETFROM.  dateutil could
+    give a time an hour out near changes that aren't between standard and
+    daylight time.
+* `getrruleset()` raises `ValueError` for a rule with an `INTERVAL` below 1, or
+  whose `BYMONTH` and `BYMONTHDAY` never occur, such as 30 February.  dateutil
+  could search for occurrences of these for seconds, or forever.  Expanding
+  other rules can still take long, or never end (#133).
 * iCalendar time zones (#154, #155):
   * A TZID with no matching VTIMEZONE is looked up with the standard
     library's `zoneinfo` instead of pytz, so such values get `ZoneInfo`
