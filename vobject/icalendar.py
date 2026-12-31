@@ -1006,6 +1006,12 @@ class DateOrDateTimeBehavior(behavior.Behavior):
             obj.value = dateToString(obj.value)
             return obj
         else:
+            # DATE-TIME is the default, so only keep an explicit VALUE=DATE-TIME.
+            if (
+                isinstance(obj.value, datetime.datetime)
+                and getattr(obj, "value_param", "DATE-TIME").upper() != "DATE-TIME"
+            ):
+                del obj.value_param
             return DateTimeBehavior.transformFromNative(obj)
 
 

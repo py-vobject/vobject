@@ -33,6 +33,9 @@ More Details
   * `serialize()`, which validates by default, now rejects empty RDATE or
     EXDATE properties and periods in EXDATE; use `validate=False` to write
     them anyway.  `readOne(..., validate=True)` rejects them when parsing.
+* A DTSTART, DTEND, DUE or RECURRENCE-ID read with `VALUE=DATE` and then set
+  to a `datetime` is written without the stale `VALUE=DATE`, which made the
+  next read drop the time.
 * The `vobject.vCard()` factory takes an optional `version` parameter,
   choosing between "2.1" or "3.0" (the default) behaviour.  This is
   visible: `card.behavior` will now be `VCard3_0` or `VCard2_1`.
