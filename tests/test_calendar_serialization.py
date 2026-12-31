@@ -4,6 +4,7 @@ import json
 from uuid import UUID
 
 import dateutil
+import pytest
 
 import vobject
 
@@ -254,3 +255,35 @@ def test_serialization_preserves_explicit_event_uid():
     event.add("uid").value = "existing-calendar-uid"
 
     assert vobject.readOne(calendar.serialize()).vevent.uid.value == "existing-calendar-uid"
+
+
+@pytest.mark.parametrize(
+    "value,line",
+    [
+        (datetime.datetime(2026, 1, 5, 15, 30), "20260105T153000"),
+        (datetime.datetime(2026, 1, 5, 15, 30, tzinfo=datetime.timezone.utc), "20260105T153000Z"),
+    ],
+)
+@pytest.mark.parametrize(
+    "component,name", [("VEVENT", "DTSTART"), ("VEVENT", "DTEND"), ("VEVENT", "RECURRENCE-ID"), ("VTODO", "DUE")]
+)
+def test_date_changed_to_datetime_keeps_its_time(component, name, value, line):
+    calendar = vobject.readOne(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test\r\n"
+        f"BEGIN:{component}\r\nUID:1\r\nDTSTAMP:20260101T000000Z\r\n"
+        f"{name};VALUE=DATE:20260105\r\n"
+        f"END:{component}\r\nEND:VCALENDAR\r\n"
+    )
+    prop = next(calendar.components()).contents[name.lower()][0]
+    prop.value = value
+
+    text = calendar.serialize()
+    assert f"\r\n{name}:{line}\r\n" in text
+    assert prop.value == value
+    reread = vobject.readOne(text, validate=True)
+    assert next(reread.components()).contents[name.lower()][0].value == value
+
+
+def test_explicit_datetime_value_type_is_kept():
+    text = simple_2_0_test.replace("DTSTART:", "DTSTART;VALUE=DATE-TIME:")
+    assert "DTSTART;VALUE=DATE-TIME:20060509T000000\r\n" in vobject.readOne(text).serialize()
