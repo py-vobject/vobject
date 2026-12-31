@@ -31,8 +31,8 @@ Installing VObject also installs the `vobject` command (`python -m vobject` does
 the list of commands, and `vobject <command> --help` for each command's options.  The commands read files or standard
 input, and write to standard output or `-o FILE`:
 
-* `vobject diff`: order is irrelevant in iCalendar files, so show the meaningful differences between two of them
-  (was `ics_diff`, which still works).
+* `vobject diff`: show the differences between two iCalendar, vCalendar or vCard files.  Order is irrelevant in them, so
+  only the meaningful differences are shown, unless you add `--exact` (was `ics_diff`, which still works).
 * `vobject tz`: take an iCalendar file with events in the wrong time zone, and convert all of its events, or just its
   UTC events, to another time zone (was `change_tz`, which still works).
 * `vobject anonymize`: replace the personal details in vCard files with random text of the same shape, so they can be

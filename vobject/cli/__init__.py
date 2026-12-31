@@ -16,7 +16,7 @@ import sys
 # Command name: (module, one-line summary).  Keep in alphabetical order.
 COMMANDS = {
     "anonymize": ("vobject.cli.anonymize", "replace the personal details in vCard files, to share them as samples"),
-    "diff": ("vobject.cli.diff", "compare the events and to-dos in two iCalendar files"),
+    "diff": ("vobject.cli.diff", "compare two iCalendar or vCard files"),
     "tz": ("vobject.cli.tz", "convert the times of the events in an iCalendar file to another time zone"),
 }
 

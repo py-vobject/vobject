@@ -199,10 +199,10 @@ ALARM = "BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:reminder\r\nTRIGGER:-PT5M
 @pytest.mark.parametrize(
     "left,right,added",
     [
-        (_events(_event("a")), _events(_event("a"), _event("b")), "UID: b"),
-        (_events(), _events(_event("a")), "UID: a"),
-        (_events(_event("a")), _events(_event("a", ALARM)), "VALARM"),
-        (_events(_event("a", ALARM)), _events(_event("a", ALARM + ALARM)), "VALARM"),
+        (_events(_event("a")), _events(_event("a"), _event("b")), "+   UID: b"),
+        (_events(), _events(_event("a")), "+   UID: a"),
+        (_events(_event("a")), _events(_event("a", ALARM)), "+ VALARM"),
+        (_events(_event("a", ALARM)), _events(_event("a", ALARM + ALARM)), "+ VALARM"),
     ],
     ids=["event-sorting-last", "first-file-empty", "first-alarm", "second-alarm"],
 )
@@ -210,9 +210,9 @@ def test_diff_only_in_second_file(tmp_path, capsys, left, right, added):
     first = _write(tmp_path, "a.ics", left)
     second = _write(tmp_path, "b.ics", right)
     assert cli.main(["diff", first, second]) == 1
-    before, after = capsys.readouterr().out.split("===============")
-    assert added not in before
-    assert added in after
+    lines = capsys.readouterr().out.splitlines()
+    assert added in lines
+    assert not [line for line in lines if line.startswith("-")]
 
 
 def test_diff_stdin(tmp_path, stdin):
