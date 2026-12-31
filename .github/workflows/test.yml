@@ -37,7 +37,8 @@ jobs:
   # system zone files on Windows, case-insensitive file systems, paths.
   # Windows is required (by tests-passed).  macOS isn't: GitHub's macOS arm64
   # runners are often short of capacity, and a job that never gets a runner
-  # would block every merge.  Its result still shows on each PR.
+  # would block every merge.  It runs only on pushes (that is, after a merge),
+  # so that PRs aren't left with a check cancelled for want of a runner.
   run-tests-os:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -62,6 +63,7 @@ jobs:
 
   # Not in tests-passed's needs: see run-tests-os.
   run-tests-macos:
+    if: github.event_name == 'push'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
