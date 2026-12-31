@@ -335,3 +335,44 @@ def test_vcard_factory_4_0():
     assert lines[:2] == ["BEGIN:VCARD", "VERSION:4.0"]
     assert "PHOTO:data:image/png;base64,iVBORw0KGgo=" in lines
     assert card.behavior is VCard4_0
+
+
+# ------------------------------------------------------- bytes set from code
+
+
+@pytest.mark.parametrize("name", ["PHOTO", "LOGO", "SOUND", "KEY"])
+def test_bytes_written_as_data_uri(name):
+    card = _card()
+    prop = card.add(name.lower())
+    prop.value = b"\xff\xd8"
+    assert _lines(card, name) == [f"{name}:data:application/octet-stream;base64,/9g="]
+    assert prop.value == b"\xff\xd8"
+    assert vobject.readOne(card.serialize(), validate=True).contents[name.lower()][0].value.data == b"\xff\xd8"
+
+
+@pytest.mark.parametrize(
+    "line,written",
+    [
+        ("PHOTO:data:image/png;base64,iVBORw0KGgo=", "PHOTO:data:application/octet-stream;base64,/9g="),
+        ("PHOTO;TYPE=JPEG:http://example.com/x.jpg", "PHOTO:data:image/jpeg;base64,/9g="),
+        (
+            "PHOTO;VALUE=uri;MEDIATYPE=image/jpeg:http://example.com/x.jpg",
+            "PHOTO;MEDIATYPE=image/jpeg:data:image/jpeg;base64,/9g=",
+        ),
+    ],
+)
+def test_uri_replaced_with_bytes(line, written):
+    card = _card(line)
+    card.photo.value = b"\xff\xd8"
+    assert _lines(card, "PHOTO") == [written]
+
+
+@pytest.mark.parametrize("version,options", [("4.0", {"conform": False}), ("3.0", {}), ("2.1", {})])
+def test_bytes_that_cannot_be_written_raise(version, options):
+    card = vobject.vCard(version=version)
+    card.add("fn").value = "x"
+    photo = card.add("photo")
+    photo.value_param = "uri"
+    photo.value = b"\xff\xd8"
+    with pytest.raises(TypeError, match="PHOTO value is bytes"):
+        card.serialize(**options)

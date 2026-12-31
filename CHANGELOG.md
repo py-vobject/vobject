@@ -195,6 +195,11 @@ More Details
     `PHOTO;ENCODING=b;TYPE=JPEG` (also `LOGO`, `SOUND`, `KEY`) is read as
     bytes and written as a `data:` URI, such as
     `PHOTO:data:image/jpeg;base64,...`; `validate()` reports it.
+  * `bytes` set from code, as in `card.photo.value = data`, are written as a
+    `data:` URI too, without needing `ENCODING=b`.  They were written as
+    Python shows them, `PHOTO:b'\xff\xd8...'`.  Where `bytes` can't be
+    written, such as `PHOTO;VALUE=uri` in vCard 3.0, `serialize()` raises
+    `TypeError`.
 * `vobject.vCard(version="4.0")` creates a vCard 4.0 card.
 * vCard 3.0 and 4.0 `NICKNAME` is a list of nicknames, as RFC 2426 and
   RFC 6350 define it (like `CATEGORIES`): `NICKNAME:Johnny,JQP` reads as
