@@ -882,6 +882,12 @@ class RecurringBehavior(VCalendarComponentBehavior):
             obj.add("dtstamp").value = now
 
 
+def _removeTzid(line):
+    """Remove the TZID that line was read with, and vobject's copy of it."""
+    line.params.pop("TZID", None)
+    line.params.pop("X-VOBJ-ORIGINAL-TZID", None)
+
+
 class DateTimeBehavior(behavior.Behavior):
     """
     Parent Behavior for ContentLines containing one DATE-TIME.
@@ -937,6 +943,9 @@ class DateTimeBehavior(behavior.Behavior):
             obj.value = dateTimeToString(obj.value, cls.forceUTC)
             if not cls.forceUTC and tzid is not None:
                 obj.tzid_param = tzid
+            if obj.value.endswith("Z"):
+                # RFC 5545 3.2.19: TZID must not be applied to a UTC value
+                _removeTzid(obj)
             if obj.params.get("X-VOBJ-ORIGINAL-TZID"):
                 if not hasattr(obj, "tzid_param"):
                     obj.tzid_param = obj.x_vobj_original_tzid_param
@@ -1004,6 +1013,7 @@ class DateOrDateTimeBehavior(behavior.Behavior):
             obj.isNative = False
             obj.value_param = "DATE"
             obj.value = dateToString(obj.value)
+            _removeTzid(obj)
             return obj
         else:
             return DateTimeBehavior.transformFromNative(obj)
@@ -1173,6 +1183,7 @@ class MultiDateBehavior(behavior.Behavior):
         if valueType == "DATE":
             obj.value_param = "DATE"
             obj.value = ",".join(dateToString(val) for val in values)
+            _removeTzid(obj)
             return obj
 
         def inZone(dt):
@@ -1196,6 +1207,8 @@ class MultiDateBehavior(behavior.Behavior):
             if getattr(obj, "value_param", "DATE-TIME").upper() != "DATE-TIME":
                 del obj.value_param
             obj.value = ",".join(dateTimeToString(inZone(val)) for val in values)
+        if all(val.endswith("Z") for val in obj.value.replace("/", ",").split(",") if not isDuration(val)):
+            _removeTzid(obj)
         return obj
 
 
@@ -1305,26 +1318,22 @@ class VCalendar2_0(VCalendarComponentBehavior):
 
         def findTzids(obj, table):
             if isinstance(obj, ContentLine) and (obj.behavior is None or not obj.behavior.forceUTC):
-                if getattr(obj, "tzid_param", None):
-                    table[obj.tzid_param] = 1
-                    tzidYears.setdefault(toUnicode(obj.tzid_param), []).extend(datetimeYears(obj.value))
+                if type(obj.value) is list:
+                    # A list is written in the timezone of its first
+                    # timezone-aware date-time (periods included), as in
+                    # MultiDateBehavior.transformFromNative.
+                    items = (part for val in obj.value for part in (val if isinstance(val, tuple) else (val,)))
+                    tzinfo = next((i.tzinfo for i in items if getattr(i, "tzinfo", None) is not None), None)
                 else:
-                    if type(obj.value) is list:
-                        # A list is written in the timezone of its first
-                        # timezone-aware date-time (periods included), as in
-                        # MultiDateBehavior.transformFromNative.
-                        items = (part for val in obj.value for part in (val if isinstance(val, tuple) else (val,)))
-                        tzinfo = next((i.tzinfo for i in items if getattr(i, "tzinfo", None) is not None), None)
-                        tzid = TimezoneComponent.registerTzinfo(tzinfo)
-                        if tzid:
-                            table[tzid] = 1
-                            tzidYears.setdefault(toUnicode(tzid), []).extend(datetimeYears(obj.value))
-                    else:
-                        tzinfo = getattr(obj.value, "tzinfo", None)
-                        tzid = TimezoneComponent.registerTzinfo(tzinfo)
-                        if tzid:
-                            table[tzid] = 1
-                            tzidYears.setdefault(toUnicode(tzid), []).extend(datetimeYears(obj.value))
+                    tzinfo = getattr(obj.value, "tzinfo", None)
+                if tzinfo is not None:
+                    # The value's timezone replaces a TZID read from a file
+                    tzid = TimezoneComponent.registerTzinfo(tzinfo)
+                else:
+                    tzid = getattr(obj, "tzid_param", None)
+                if tzid:
+                    table[tzid] = 1
+                    tzidYears.setdefault(toUnicode(tzid), []).extend(datetimeYears(obj.value))
             for child in obj.getChildren():
                 if obj.name != "VTIMEZONE":
                     findTzids(child, table)
@@ -1984,6 +1993,8 @@ class PeriodBehavior(behavior.Behavior):
                     obj.tzid_param = tzid
 
             obj.value = ",".join(transformed)
+            if cls.forceUTC and transformed and tup[0].tzinfo is not None:  # pylint:disable=W0631
+                _removeTzid(obj)
 
         return obj
 
