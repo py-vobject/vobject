@@ -500,6 +500,12 @@ More Details
   `datetime.timezone.utc`, pytz's `utc` and `ZoneInfo("Etc/UTC")`, and
   those read with `TZID=Etc/UTC`.  Only dateutil's `tzutc()`
   was recognized, so such events were left unchanged.
+* A TZID is no longer written on a value it can't apply to.  Values read
+  with `TZID=Etc/UTC` or `TZID=UTC`, or changed to UTC in code, were written
+  as `DTSTART;TZID=Etc/UTC:20260201T100000Z`; they're now written without
+  the TZID, as RFC 5545 requires.  Values changed to a date lose it too.
+  An RDATE or EXDATE changed to another time zone gets that zone's
+  VTIMEZONE.
 * `change_tz` with an unknown time zone name, such as a misspelled
   `Europe/Berln`, now exits with an error.  It used to convert the events
   to the computer's local time zone.
