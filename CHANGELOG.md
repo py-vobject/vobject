@@ -262,6 +262,9 @@ More Details
     formatted, as an 8th component.  Empty components at the end, as in
     `N:Doe;John;;;;`, hold nothing and are dropped.
 * `repr()` of an `Address` shows the address, not `<Address: {self}>`.
+* `Component.remove()` removes the line it's given, not the first one equal
+  to it.  Lines that differ only in their group are equal, so removing
+  `item2.X-ABLabel` could remove `item1.X-ABLabel` instead.
 * RFC 6868 parameter value escapes in iCalendar and vCard 4.0: `^n` is
   a line break, `^'` a double quote and `^^` a `^`, so
   `ATTENDEE;CN=George Herman ^'Babe^' Ruth` reads `CN` as
