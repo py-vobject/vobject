@@ -1520,7 +1520,7 @@ def readComponents(
                 raise ValueError(f"charset= doesn't apply to {component.name} {version or ''}, which is UTF-8")
         encodings.decodeComponent(component, from_str, fallback_charsets, strict=validate, charset=object_charset)
 
-    try:
+    try:  # pylint: disable=too-many-nested-blocks
         stack = Stack()
         versionLine = None
         n = 0
