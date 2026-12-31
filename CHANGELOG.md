@@ -454,6 +454,8 @@ More Details
 * With `ignoreUnreadable=True`, the text of a skipped line is no longer
   logged at ERROR level, as it may be personal data.  Only the line number
   is; the text, cut to 100 characters, is logged at DEBUG (#265).
+* Durations with hours and seconds but no minutes are written with `0M`,
+  as RFC 5545 requires: `PT1H0M5S` instead of `PT1H5S`.
 
 
 vobject 0.9.10 released
