@@ -439,6 +439,11 @@ More Details
   that aren't DST transitions, such as Moscow's move to +04 in 2011 and
   Almaty's to +05 in 2024.  They were left out, so for up to a year after
   such a change, times were read back with the old offset.
+* VTIMEZONEs generated from a time zone whose last DST change was on the
+  fifth weekday of a month, such as Asia/Jerusalem's on 2030-03-29, now
+  repeat it on the month's last weekday every year (`BYDAY=-1FR`).  It was
+  written as `BYDAY=5FR`, which most years don't have, so events after 2030
+  could be an hour off all summer.
 * Reading iCalendar with `validate=True` now rejects malformed DATE and
   DATE-TIME values, such as wrong separators, trailing characters,
   impossible dates (`20250230`) and the year 0, in each value of a

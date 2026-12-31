@@ -351,7 +351,9 @@ class TimezoneComponent(Component):
                 line = comp.add("tzoffsetfrom")
                 line.value = deltaToOffset(rule["offsetfrom"])
 
-                if rule["plus"] is not None:
+                # A fifth weekday is the last one of its month, and most years
+                # don't have one, so it's written as -1 to recur every year.
+                if rule["plus"] is not None and rule["plus"] < 5:
                     num = rule["plus"]
                 elif rule["minus"] is not None:
                     num = -1 * rule["minus"]
