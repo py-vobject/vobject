@@ -78,7 +78,7 @@ between them with a cherry-pick.
 
 Trying Other Projects' Files
 ----------------------------
-`tools/corpus.py` runs vObject on about 760 calendar and vCard files from
+`tools/corpus.py` runs vObject on about 860 calendar and vCard files from
 the tests of other projects, and shows which ones a change affects.  Use
 it for any change to parsing or serializing:
 ```
