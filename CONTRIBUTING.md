@@ -76,6 +76,25 @@ in the PR, and a maintainer will discuss it and backport if agreed.
 _branch-0.9_ and _master_ are no longer merged; changes only move
 between them with a cherry-pick.
 
+Trying Other Projects' Files
+----------------------------
+`tools/corpus.py` runs vObject on about 760 calendar and vCard files from
+the tests of other projects, and shows which ones a change affects.  Use
+it for any change to parsing or serializing:
+```
+python tools/corpus.py fetch
+uv run --no-project --with-editable /path/to/unchanged/vobject python tools/corpus.py run old.json
+uv run --no-project --with-editable /path/to/changed/vobject python tools/corpus.py run new.json
+python tools/corpus.py compare old.json new.json
+```
+For a released version, use `--with vobject==0.9.15`.  Use the same Python
+and dateutil for both, or their changes will show up too.
+
+Many of the files are broken on purpose, so failures are expected: look for
+files that got worse.  The files aren't ours and may hold personal data, so
+Git ignores the `corpus/` directory they're saved in.  Files of your own can
+go in `corpus/local/`.
+
 
 Release Process
 ---------------

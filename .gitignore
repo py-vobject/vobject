@@ -10,6 +10,7 @@
 .venv/
 OPEN_ISSUES.md
 build/**/*
+/corpus/
 dist/**/*
 programmers-guide/build
 uv.lock
