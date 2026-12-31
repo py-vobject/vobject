@@ -1515,7 +1515,9 @@ class OrgBehavior(VCardBehavior):
         if not obj.isNative:
             return obj
         obj.isNative = False
-        obj.value = serializeFields(obj.value, escape=lambda v: escapeText(obj, v, compound=True))
+        # a single string is one component, not a list of its characters
+        value = [obj.value] if isinstance(obj.value, str) else obj.value
+        obj.value = serializeFields(value, escape=lambda v: escapeText(obj, v, compound=True))
         return obj
 
 
