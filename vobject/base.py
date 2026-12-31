@@ -1277,7 +1277,7 @@ def foldBytes(outbuf, parts, lineLength=75, line=None):
     for text, charset in parts:
         try:
             data = text.encode(charset)
-        except (LookupError, UnicodeEncodeError) as ex:
+        except (LookupError, ValueError) as ex:
             name = line.name if line is not None else "line"
             number = line.lineNumber if line is not None else None
             raise VObjectError(f"Can't encode {name} as {charset}: {ex}", number) from ex
