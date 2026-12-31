@@ -3,7 +3,6 @@
 
 import contextlib
 import contextvars
-import copy
 import datetime
 import io
 import logging
@@ -46,6 +45,7 @@ from .base import (
     registerBehavior,
     strictReading,
 )
+from .vtimezone import MONTH_DAYS, Observance, VTimezoneInfo
 
 # ------------------------------- Constants ------------------------------------
 DATENAMES = ("rdate", "exdate")
@@ -126,9 +126,8 @@ class TimezoneComponent(Component):
     """
     A VTIMEZONE object.
 
-    VTIMEZONEs are parsed by tz.tzical, the resulting datetime.tzinfo
-    subclass is stored in self.tzinfo, self.tzid stores the TZID associated
-    with this timezone.
+    self.tzinfo is a VTimezoneInfo made from the STANDARD and DAYLIGHT
+    components, self.tzid stores the TZID associated with this timezone.
 
     @ivar name:
         The uppercased name of the object, in this case always 'VTIMEZONE'.
@@ -170,35 +169,25 @@ class TimezoneComponent(Component):
         return tzid
 
     def gettzinfo(self):
-        # workaround for dateutil failing to parse some experimental properties
-        good_lines = ("rdate", "rrule", "dtstart", "tzname", "tzoffsetfrom", "tzoffsetto", "tzid")
-        # serialize encodes as utf-8, cStringIO will leave utf-8 alone
-        buffer = io.StringIO()
+        """
+        Return a tzinfo for this VTIMEZONE, or None if it has no observances.
+
+        Raise ParseError if an observance is incomplete, or has an RRULE that
+        isn't one a time zone would use: see vobject.vtimezone.
+        """
         # allow empty VTIMEZONEs, and ones without any STANDARD or DAYLIGHT
         # observance: RFC 5545 requires one, but some clients write only a
         # TZID.  Properties using that TZID are then resolved by name.
         if "standard" not in self.contents and "daylight" not in self.contents:
             return None
 
-        def customSerialize(obj):
-            if isinstance(obj, Component):
-                foldOneLine(buffer, "BEGIN:" + obj.name)
-                offsetfrom = getattr(obj, "tzoffsetfrom", None)
-                for child in obj.lines():
-                    if child.name.lower() in good_lines:
-                        if child.name.lower() == "rrule" and offsetfrom is not None:
-                            value = localUntil(child.value, offsetfrom.value)
-                            if value != child.value:
-                                child = copy.copy(child)
-                                child.value = value
-                        child.serialize(buffer, 75, validate=False)
-                for comp in obj.components():
-                    customSerialize(comp)
-                foldOneLine(buffer, "END:" + obj.name)
-
-        customSerialize(self)
-        buffer.seek(0)  # tzical wants to read a stream
-        return tz.tzical(buffer).get()
+        tzid = self.contents.get("tzid")
+        if not tzid or not tzid[-1].value:
+            raise ParseError("VTIMEZONE components must contain a valid TZID")
+        observances = [
+            _readObservance(child) for child in self.components() if child.name.upper() in ("STANDARD", "DAYLIGHT")
+        ]
+        return VTimezoneInfo(toUnicode(tzid[-1].value), observances)
 
     def settzinfo(self, tzinfo, start=2000, end=2030):
         """
@@ -404,7 +393,7 @@ class TimezoneComponent(Component):
         if hasattr(tzinfo, "key"):
             return toUnicode(tzinfo.key)
 
-        # Try pytz tzid key
+        # Try VTimezoneInfo's (and pytz's) tzid key
         if hasattr(tzinfo, "tzid"):
             return toUnicode(tzinfo.tzid)
 
@@ -514,6 +503,10 @@ class RecurringComponent(Component):
         in list(rruleset), although it should.  By default, an RDATE is not
         created in these cases, and count isn't updated, so dateutil may list
         a spurious occurrence.
+
+        Raises ValueError for an invalid rule, including one with an INTERVAL
+        below 1, or a BYMONTH and BYMONTHDAY that never occur.  Other rules may
+        have endless occurrences, or take long to find any.
         """
         rruleset = None
         for name in DATESANDRULES:
@@ -609,6 +602,7 @@ class RecurringComponent(Component):
                         pair for pair in value.split(";") if pair.split("=")[0].upper() != "UNTIL"
                     )
                     rule = rrule.rrulestr(value_without_until, dtstart=dtstart, ignoretz=ignoretz)
+                    _checkRecurrenceRule(rule, value)
                     rule._until = until
 
                     # add the rrule or exrule to the rruleset
@@ -2147,16 +2141,35 @@ def vtimezoneYears(years):
     return start, end
 
 
+def _checkRecurrenceRule(rule, text):
+    """
+    Raise ValueError for an event's rule that dateutil would search in vain.
+
+    An INTERVAL below 1 never moves on from DTSTART, and dateutil looks for a
+    date such as 30 February up to the year 9999.  This checks dateutil's
+    parsed rule, not the text, so they can't disagree about what it says.
+    """
+    # Several rules in one value would be read as an rruleset
+    if not isinstance(rule, rrule.rrule) or rule._interval < 1:
+        raise ValueError(f"Invalid recurrence rule: {text[:80]}")
+    months = [m for m in rule._bymonth or range(1, 13) if 1 <= m <= 12]
+    longest = max([MONTH_DAYS[m - 1] for m in months] or [0])
+    # Not a day that dateutil took from DTSTART: such rules are cheap to search
+    days = [abs(d) for d in rule._original_rule.get("bymonthday") or ()]
+    if min(days or [1]) > longest:
+        raise ValueError(f"Recurrence rule never matches: {text[:80]}")
+
+
 def localUntil(rule, offsetfrom):
     """
     Express a UTC UNTIL in an observance RRULE as local time.
 
     RFC 5545 requires UNTIL in a VTIMEZONE RRULE to be UTC, while the
     observance's DTSTART is local time in its TZOFFSETFROM offset.
-    dateutil's tzical parses the RRULE with ignoretz=True, so it compares
-    the UTC UNTIL to local onsets as if it were local time. East of UTC,
-    that drops the rule's final onset. Converting UNTIL to local time
-    first gives the comparison RFC 5545 intends.
+    Onsets are found in local time, and comparing the UTC UNTIL to them as
+    if it were local too would, east of UTC, drop the rule's final onset.
+    Converting UNTIL to local time first gives the comparison RFC 5545
+    intends.
 
     Only offsets east of UTC are converted. West of UTC the conversion
     moves UNTIL earlier, which would change how existing VTIMEZONEs read
@@ -2180,6 +2193,58 @@ def localUntil(rule, offsetfrom):
         return until.group(1) + dateTimeToString(local_until)
 
     return UTC_UNTIL_RE.sub(toLocal, rule)
+
+
+def _offsetToDelta(offset):
+    """Read an RFC 5545 UTC-OFFSET.  The sign may be missing."""
+    match = re.fullmatch(r"([+-]?)([0-9]{2})([0-9]{2})([0-9]{2})?", str(offset).strip())
+    if not match:
+        raise ParseError(f"'{offset}' is not a valid UTC-OFFSET")
+    sign, hours, minutes, seconds = match.groups()
+    delta = datetime.timedelta(hours=int(hours), minutes=int(minutes), seconds=int(seconds or 0))
+    if delta >= datetime.timedelta(days=1):
+        raise ParseError(f"'{offset}' is not a valid UTC-OFFSET")
+    return -delta if sign == "-" else delta
+
+
+def _readObservance(component):
+    """Make an Observance from a STANDARD or DAYLIGHT component."""
+
+    def last(name):
+        lines = component.contents.get(name)
+        if not lines:
+            raise ParseError(f"A VTIMEZONE's {component.name} component must have a {name.upper()}")
+        return lines[-1].value
+
+    def local(value):
+        """Read an onset, whether or not its line has been made native."""
+        if isinstance(value, str):
+            value = value.strip()
+            value = stringToDateTime(value) if "T" in value.upper() else stringToDate(value)
+        if isinstance(value, tuple):  # a period
+            value = value[0]
+        if not isinstance(value, datetime.datetime):
+            value = datetime.datetime.combine(value, datetime.time())
+        return value.replace(tzinfo=None)
+
+    rdates = []
+    for line in component.contents.get("rdate", ()):
+        values = line.value
+        if isinstance(values, str):
+            values = [value.split("/")[0] for value in values.split(",") if value.strip()]
+        rdates.extend(local(value) for value in values)
+
+    offsetfrom = last("tzoffsetfrom")
+    tzname = component.contents.get("tzname")
+    return Observance(
+        isdst=component.name.upper() == "DAYLIGHT",
+        start=local(last("dtstart")),
+        offsetfrom=_offsetToDelta(offsetfrom),
+        offsetto=_offsetToDelta(last("tzoffsetto")),
+        name=toUnicode(tzname[-1].value) if tzname else None,
+        rrules=[localUntil(line.value, offsetfrom) for line in component.contents.get("rrule", ())],
+        rdates=rdates,
+    )
 
 
 def dateTimeToString(dateTime, convertToUTC=False) -> str:
