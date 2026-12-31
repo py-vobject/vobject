@@ -166,6 +166,28 @@ def test_bad_line():
     assert str(cal.vevent.x_bad_underscore) == "<X-BAD-UNDERSCORE{}[]TRUE>"
 
 
+def test_skipped_line_text_is_only_logged_at_debug(caplog):
+    """
+    The text of a line that can't be parsed may be personal data.
+    """
+    text = "Jane Doe, 1 Secret Street " + "x" * 500
+    card = f"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Jane\r\n{text}\r\nEND:VCARD\r\n"
+
+    with caplog.at_level("DEBUG", logger="vobject.base"):
+        assert vobject.readOne(card, ignoreUnreadable=True).fn.value == "Jane"
+
+    skipped = [r for r in caplog.records if r.getMessage().startswith("Skipped line 4")]
+    assert [r.levelname for r in skipped] == ["ERROR", "DEBUG"]
+    assert "Jane Doe" not in skipped[0].getMessage()
+    assert "Jane Doe" in skipped[1].getMessage()
+    assert len(skipped[1].getMessage()) < 200
+
+    # the exception still has the whole text
+    with pytest.raises(vobject.base.ParseError) as error:
+        vobject.readOne(card)
+    assert text in str(error.value)
+
+
 def test_parsing_folded_value():
     """
     Test a folded logical line, using vObject folding (a leading space).

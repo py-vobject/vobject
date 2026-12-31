@@ -49,6 +49,7 @@ if not logging.getLogger().handlers:
     handler.setFormatter(formatter)
     logger.addHandler(handler)
 logger.setLevel(logging.ERROR)  # Log errors
+MAX_LOGGED_TEXT = 100  # characters of an unreadable line's error message
 DEBUG = False  # Don't waste time on debug calls
 
 # ----------------------------------- Constants --------------------------------
@@ -1519,7 +1520,7 @@ def readComponents(
                 raise ValueError(f"charset= doesn't apply to {component.name} {version or ''}, which is UTF-8")
         encodings.decodeComponent(component, from_str, fallback_charsets, strict=validate, charset=object_charset)
 
-    try:
+    try:  # pylint: disable=too-many-nested-blocks
         stack = Stack()
         versionLine = None
         n = 0
@@ -1528,11 +1529,9 @@ def readComponents(
                 try:
                     vline = bufferToContentLine(buffer, n, from_str)
                 except VObjectError as e:
-                    if e.lineNumber is not None:
-                        msg = "Skipped line {lineNumber}, message: {msg}"
-                    else:
-                        msg = "Skipped a line, message: {msg}"
-                    logger.error(msg.format(**{"lineNumber": e.lineNumber, "msg": str(e)}))
+                    # The text can be personal data, so it's only logged at DEBUG
+                    logger.error("Skipped line %s: it can't be parsed", n)
+                    logger.debug("Skipped line %s, message: %r", n, e.msg[:MAX_LOGGED_TEXT])
                     continue
             else:
                 vline = bufferToContentLine(buffer, n, from_str)
