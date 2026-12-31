@@ -317,6 +317,8 @@ More Details
     component) replaces the hints and cp1252.
   * A byte order mark is handled: UTF-8 is dropped, and UTF-16 or UTF-32
     input is decoded with it.
+  * A UTF-8 byte order mark at the start of `str` input is dropped too, as
+    it is for bytes.
   * A `CHARSET` that is unknown, or can't decode the value, now falls back
     with a warning instead of raising `ParseError`; with `validate=True`
     it still raises.
