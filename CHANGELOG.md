@@ -270,6 +270,8 @@ More Details
     Google Contacts' vCard 3.0 exports, whose `ADR` has the whole address,
     formatted, as an 8th component.  Empty components at the end, as in
     `N:Doe;John;;;;`, hold nothing and are dropped.
+* An `ORG` whose value is set to a string, as in `card.org.value = "Acme"`,
+  is written as `ORG:Acme`, not split into its letters (`ORG:A;c;m;e`).
 * `repr()` of an `Address` shows the address, not `<Address: {self}>`.
 * `Component.remove()` removes the line it's given, not the first one equal
   to it.  Lines that differ only in their group are equal, so removing
