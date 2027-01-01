@@ -6,7 +6,7 @@ import pytest
 from test_compatibility import radicale_1238_3  # pylint: disable=import-error
 
 import vobject
-from vobject.base import ValidateError, VObjectError
+from vobject.base import ValidationError, VObjectError
 
 
 def _card(*lines, version="2.1"):
@@ -145,9 +145,9 @@ def test_3_0_charset_kept_without_validate():
 
 def test_3_0_charset_is_an_error_when_checking():
     card = vobject.readOne(_card(THREE_O_CHARSET, version="3.0"))
-    with pytest.raises(ValidateError, match="CHARSET isn't allowed"):
+    with pytest.raises(ValidationError, match="CHARSET isn't allowed"):
         card.serialize_to_bytes(conform=False)
-    with pytest.raises(ValidateError, match="CHARSET isn't allowed"):
+    with pytest.raises(ValidationError, match="CHARSET isn't allowed"):
         vobject.readOne(_card(THREE_O_CHARSET, version="3.0"), validate=True)
 
 
@@ -208,11 +208,11 @@ def test_object_charset_doesnt_apply_to_icalendar():
     """iCalendar is UTF-8: charset= is ignored, or raises when validating."""
     data = CALENDAR.encode()
     assert vobject.readOne(data, charset="latin-1").vevent.summary.value == "über"
-    with pytest.raises(ValueError, match="doesn't apply"):
+    with pytest.raises(ValidationError, match="doesn't apply"):
         vobject.readOne(data, charset="latin-1", validate=True)
     cal = vobject.readOne(CALENDAR)
     assert cal.serialize_to_bytes(charset="latin-1", validate=False) == cal.serialize().encode()
-    with pytest.raises(ValueError, match="doesn't apply"):
+    with pytest.raises(ValidationError, match="doesn't apply"):
         cal.serialize_to_bytes(charset="latin-1")
 
 
@@ -226,7 +226,7 @@ def test_icalendar_bytes():
 
 def test_2_1_non_ascii_parameter_value():
     card = vobject.readOne(_card('X-LOC;X-TITLE="Café":x'.encode()))
-    with pytest.raises(ValidateError, match="non-ASCII parameter"):
+    with pytest.raises(ValidationError, match="non-ASCII parameter"):
         card.serialize_to_bytes()
     assert _lines(card.serialize_to_bytes(validate=False), b"X-LOC") == ["X-LOC;X-TITLE=Café:x".encode()]
     card3 = vobject.readOne(_card('X-LOC;X-TITLE="Café":x'.encode(), version="3.0"))

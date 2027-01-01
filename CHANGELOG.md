@@ -28,7 +28,7 @@ More Details
   * A VTIMEZONE is now added for the timezone of RDATE and EXDATE values
     set in code.
   * Mixed value types, or floating date-times mixed with ones in a
-    timezone other than UTC, raise `NativeError` (or `ValidateError` when
+    timezone other than UTC, raise `NativeValueError` (or `ValidationError` when
     validating).
   * `serialize()`, which validates by default, now rejects empty RDATE or
     EXDATE properties and periods in EXDATE; use `validate=False` to write
@@ -168,6 +168,13 @@ More Details
 * Setting `rruleset` (`setrruleset()`) keeps a rule's `BYHOUR`, `BYMINUTE`
   and `BYSECOND`, which were dropped: `FREQ=DAILY;BYHOUR=9,17` was written
   as `FREQ=DAILY`, one occurrence a day at DTSTART's time.
+* Setting `rruleset` (`setrruleset()`) keeps a `BYDAY`, `BYMONTHDAY` or
+  `BYMONTH` that matches DTSTART when it's part of the rule, which were
+  dropped: Friday the 13th (`FREQ=MONTHLY;BYDAY=FR;BYMONTHDAY=13`) was
+  written as `FREQ=MONTHLY;BYDAY=FR`, every Friday, and
+  `FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=5` as `FREQ=YEARLY;BYMONTHDAY=5`,
+  the 5th of every month.  `FREQ=YEARLY;BYMONTHDAY=5` itself, with a
+  DTSTART on the 5th, was written as `FREQ=YEARLY`, once a year.
 * UTC offsets with seconds, such as a historical local mean time of
   +00:20:34, are written with their seconds (`+002034`) in generated
   VTIMEZONEs instead of being cut to `+0020`; an offset that RFC 5545
@@ -374,6 +381,9 @@ More Details
     `ORG:Acme;;` is read as `["Acme"]`.
   * A comma in the address of a VALARM's ATTENDEE is no longer written
     with a backslash.
+* A `PROFILE` in any case, such as `PROFILE:vCard`, is accepted in a vCard, as
+  RFC 2426 says.  Reading raised `VObjectError` unless it was
+  `PROFILE:VCARD`.
 * An empty-valued parameter (like 'CN=;') is now preserved, rather
   than being converted to a 2.1-style singleton param.  Special
   handling for TZID is removed, and an empty ENCODING is treated as no
@@ -394,10 +404,43 @@ More Details
   * Converting from UTC uses each observance's TZOFFSETFROM.  dateutil could
     give a time an hour out near changes that aren't between standard and
     daylight time.
-* `getrruleset()` raises `ValueError` for a rule with an `INTERVAL` below 1, or
-  whose `BYMONTH` and `BYMONTHDAY` never occur, such as 30 February.  dateutil
-  could search for occurrences of these for seconds, or forever.  Expanding
-  other rules can still take long, or never end (#133).
+* The exceptions are defined in `vobject.errors`, and are more specific.
+  They're also in `vobject` itself, as in `except vobject.ParseError`.
+  Importing them from `vobject.base` still works, and so does catching
+  `ParseError` or `VObjectError`.
+  * `InvalidValueError`, a `ParseError`, is for one property's value that can't
+    be read, and `UnsupportedError`, also a `ParseError`, for data that vobject
+    refuses, such as a VTIMEZONE with a `FREQ=SECONDLY` rule.
+  * `SerializationError` is for an object that can't be written.
+    `NativeValueError`, for a Python value that can't be, is one of these.
+  * `RecurrenceError` is for a recurrence rule that `getrruleset()` refuses.
+    It's also a `ValueError`.
+  * `ValidateError` is now called `ValidationError`, and `NativeError` is called
+    `NativeValueError`.  The old names still work, but are deprecated.
+  * Each has a `code` for its kind of problem, such as `invalid-date`, and the
+    `property_name`, if they're known.  `vobject.errors` lists the codes.
+  * Messages say which value is wrong, instead of `In transformToNative,
+    unhandled exception`, and give the line number of a problem in a VTIMEZONE.
+    The original exception is the new one's `__cause__`.
+  * Errors that used to be of other types are now one of these: `getrruleset()`
+    raises `RecurrenceError` for any RRULE, EXRULE, RDATE or EXDATE it can't
+    expand, and writing a value of an unsuitable Python type, such as
+    `card.note.value = 5`, raises `NativeValueError`.  Writing an empty VTIMEZONE
+    raises `ValidationError`, not `AttributeError`.
+  * A property with a group where it can't have one, such as `item1.SUMMARY` in
+    a VEVENT, raises `ValidationError`, and `validate()` returns False for it
+    unless `raiseException` is set.
+  * A missing or repeated property, and a wrong `PROFILE`, have a line number.
+  * Mistakes in the calling code raise `TypeError` or `AttributeError` instead of
+    `VObjectError`: setting `x_paramlist` or `x_list` to something that isn't a
+    list, deleting the `_paramlist` of a parameter without a value, and
+    instantiating a `Behavior`.
+* `validate()` can be called without arguments on a VEVENT, VTODO, VTIMEZONE,
+  VALARM, VAVAILABILITY or AVAILABLE, instead of raising `TypeError`.
+* `getrruleset()` raises `RecurrenceError` for a rule with an `INTERVAL`
+  below 1, or whose `BYMONTH` and `BYMONTHDAY` never occur, such as
+  30 February.  dateutil could search for occurrences of these for seconds,
+  or forever.  Expanding other rules can still take long, or never end (#133).
 * iCalendar time zones (#154, #155):
   * A TZID with no matching VTIMEZONE is looked up with the standard
     library's `zoneinfo` instead of pytz, so such values get `ZoneInfo`

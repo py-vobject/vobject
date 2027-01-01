@@ -393,7 +393,7 @@ def test_org_components_are_text(version, org, value, written):
     """
     ORG components are single text values in every version: a comma is
     part of the text, so ORG with an unescaped comma reads as a string and
-    serializes (it used to give a nested list that raised NativeError).
+    serializes (it used to give a nested list that raised NativeValueError).
     """
     card = vobject.readOne(_vcard(version, f"ORG:{org}"))
     assert card.org.value == value
@@ -426,3 +426,17 @@ def test_2_1_name_and_address_components_are_text(line, attribute, value):
 def test_3_0_name_and_address_components_are_lists():
     card = vobject.readOne(_vcard("3.0", "ADR:;;1 Main St,Apt 2;Town;;;"))
     assert card.adr.value.street == ["1 Main St", "Apt 2"]
+
+
+@pytest.mark.parametrize("profile", ["VCARD", "vCard", "vcard"])
+def test_profile_is_case_insensitive(profile):
+    """RFC 2426 sec. 4: the value of PROFILE is the case insensitive value "VCARD"."""
+    text = f"BEGIN:VCARD\r\nPROFILE:{profile}\r\nVERSION:3.0\r\nN:Doe;John;;;\r\nFN:John Doe\r\nEND:VCARD\r\n"
+    card = vobject.readOne(text, validate=True)
+    assert card.name == "VCARD"
+    assert card.fn.value == "John Doe"
+
+
+def test_profile_of_another_object_is_rejected():
+    with pytest.raises(vobject.base.VObjectError, match="already has a PROFILE"):
+        vobject.readOne("BEGIN:VCARD\r\nPROFILE:VCALENDAR\r\nVERSION:3.0\r\nEND:VCARD\r\n")

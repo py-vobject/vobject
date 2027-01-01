@@ -876,7 +876,7 @@ def test_serialize_mixed_timezones_first_utc():
 def test_serialize_unwritable_values_always_raise(value, message, validate):
     """These can't be written correctly, so they fail with or without validation."""
     cal = multidate_calendar("rdate", value)
-    expected = vobject.base.ValidateError if validate else vobject.base.NativeError
+    expected = vobject.base.ValidationError if validate else vobject.base.NativeValueError
     with pytest.raises(expected, match=message):
         cal.serialize(validate=validate)
 
@@ -884,14 +884,14 @@ def test_serialize_unwritable_values_always_raise(value, message, validate):
 @pytest.mark.parametrize("name", ["rdate", "exdate"])
 def test_serialize_empty_value(name):
     cal = multidate_calendar(name, [])
-    with pytest.raises(vobject.base.ValidateError, match="at least one value"):
+    with pytest.raises(vobject.base.ValidationError, match="at least one value"):
         cal.serialize()
     assert property_lines(cal.serialize(validate=False), name.upper()) == [f"{name.upper()}:"]
 
 
 def test_serialize_exdate_period():
     cal = multidate_calendar("exdate", [(datetime.datetime(2000, 1, 4, 9, tzinfo=UTC), HOUR)])
-    with pytest.raises(vobject.base.ValidateError, match="can't be periods"):
+    with pytest.raises(vobject.base.ValidationError, match="can't be periods"):
         cal.serialize()
     assert property_lines(cal.serialize(validate=False), "EXDATE") == ["EXDATE;VALUE=PERIOD:20000104T090000Z/PT1H"]
 
@@ -909,7 +909,7 @@ def test_parse_multidate_validation(line, message):
     """Parsing is lenient by default, and strict with validate=True."""
     raw = MULTIDATE_HEAD + line + "\r\n" + MULTIDATE_TAIL
     vobject.readOne(raw)
-    with pytest.raises(vobject.base.ValidateError, match=message):
+    with pytest.raises(vobject.base.ValidationError, match=message):
         vobject.readOne(raw, validate=True)
 
 
