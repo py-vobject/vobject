@@ -307,7 +307,7 @@ class VCardTextBehavior(behavior.Behavior):
         if line.encoded:
             if encodings.transferEncoding(line) == encodings.BASE64:
                 try:
-                    line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
+                    line.value = encodings.decodeTransfer(line.value, encodings.BASE64, strict=strictReading.get())
                 except ValueError as exc:  # binascii.Error
                     if strictReading.get():
                         raise ValidationError(

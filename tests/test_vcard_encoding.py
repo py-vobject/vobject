@@ -227,3 +227,41 @@ def test_bytes_replacing_invalid_base64_are_encoded(version, params, written):
     card = vobject.readOne(_vcard(version, f"PHOTO;{params}:AAECA"))
     card.photo.value = b"\x01\x02"
     assert _lines(card, "PHOTO") == [f"PHOTO;{written}:AQI="]
+
+
+@pytest.mark.parametrize(
+    "start",
+    ["data:image/png;base64,", "DATA:image/png;BASE64,", "data:;base64,", " data:image/svg+xml;charset=utf-8;base64,"],
+)
+@pytest.mark.parametrize("version,params,written", _BASE64_PARAMS)
+def test_data_uri_given_as_base64(version, params, written, start):
+    """A data: URI where base64 should be, as InfCloud writes, is decoded; strict reading rejects it."""
+    text = _vcard(version, f"PHOTO;{params}:{start}{PHOTO}")
+    card = vobject.readOne(text)
+    assert card.photo.value == b"hello"
+    assert _lines(card, "PHOTO") == [f"PHOTO;{written}:{PHOTO}"]
+    with pytest.raises(ValidationError, match="PHOTO: invalid base64"):
+        vobject.readOne(text, validate=True)
+
+
+def test_percent_encoded_data_uri_given_as_base64():
+    card = vobject.readOne(_vcard("3.0", "PHOTO;ENCODING=b:data:image/png;base64,aGVsbG8%3D"))
+    assert card.photo.value == b"hello"
+
+
+def test_data_uri_with_invalid_base64_kept():
+    card = vobject.readOne(_vcard("3.0", "PHOTO;ENCODING=b:data:image/png;base64,AAECA"))
+    assert card.photo.value == "data:image/png;base64,AAECA"
+    assert _lines(card, "PHOTO") == ["PHOTO;ENCODING=b:data:image/png;base64,AAECA"]
+
+
+def test_data_uri_given_as_base64_in_calendar():
+    text = (
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nBEGIN:VEVENT\r\nUID:1\r\nDTSTAMP:20260101T000000Z\r\n"
+        f"ATTACH;ENCODING=BASE64;VALUE=BINARY:data:image/png;base64,{PHOTO}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+    cal = vobject.readOne(text)
+    assert cal.vevent.attach.value == b"hello"
+    assert f"ATTACH;ENCODING=BASE64;VALUE=BINARY:{PHOTO}\r\n" in cal.serialize()
+    with pytest.raises(ValidationError, match="ATTACH: invalid base64"):
+        vobject.readOne(text, validate=True)

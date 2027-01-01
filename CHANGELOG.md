@@ -167,6 +167,11 @@ More Details
   such as PHOTO, no longer stops the whole file being read: the value is
   kept as read, with a warning, and written back unchanged.  Reading with
   `validate=True` raises `ValidateError` for invalid base64.
+* A base64 value written as a `data:` URI, such as
+  `PHOTO;ENCODING=b:data:image/png;base64,...`, is now read as the bytes of
+  its data.  The start of the URI was decoded as if it were base64 too, so
+  the picture was damaged, and was written back that way.  Reading with
+  `validate=True` raises `ValidationError` for it.
 * Setting `rruleset` (`setrruleset()`) no longer raises `TypeError` when a
   rule has an ordinal BYDAY, such as the first Monday of the month
   (`BYDAY=1MO`) or the last Friday (`BYDAY=-1FR`).

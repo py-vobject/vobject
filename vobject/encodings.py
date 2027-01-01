@@ -17,6 +17,8 @@ is up to the caller.
 
 import binascii
 import logging
+import re
+from urllib.parse import unquote_to_bytes
 
 from .errors import InvalidValueError, SerializationError
 
@@ -253,15 +255,28 @@ def foldQuotedPrintable(outbuf, header, encoded, lineLength=76):
     outbuf.write("\r\n")
 
 
-def decodeTransfer(value, encoding):
+# The start of a base64 data: URI (RFC 2397), up to its data.
+_DATA_URI_RE = re.compile(rb"\s*data:[^,]*;base64,", re.IGNORECASE)
+
+
+def decodeTransfer(value, encoding, strict=False):
     """
     Undo ``encoding`` (BASE64 or QUOTED_PRINTABLE) on ``value``, giving bytes.
 
     A ``str`` value is first encoded as UTF-8: encoded text is ASCII, and
     any non-ASCII text in it is kept rather than lost.
+
+    Some clients, such as InfCloud, write a whole ``data:`` URI where base64
+    should be.  Its data is decoded, unless strict, which raises ValueError.
     """
     if isinstance(value, str):
         value = value.encode("utf-8")
+    if encoding == BASE64:
+        data_uri = _DATA_URI_RE.match(value)
+        if data_uri:
+            if strict:
+                raise ValueError("a data: URI isn't base64")
+            value = unquote_to_bytes(value[data_uri.end() :])
     return CODECS[encoding][0](value)
 
 
