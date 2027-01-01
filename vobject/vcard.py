@@ -21,7 +21,7 @@ from .base import (
     strictReading,
     unwritableValue,
 )
-from .errors import SerializationError, ValidationError
+from .errors import NativeValueError, SerializationError, ValidationError
 from .icalendar import MultiTextBehavior, stringToTextValues
 from .values import ClientPidMap, DateAndOrTime, Gender, Geo, LanguageTag, Timestamp, Uri, UtcOffset
 
@@ -349,6 +349,13 @@ class VCardTextBehavior(behavior.Behavior):
                             property_name=line.name,
                         ) from ex
                 line.value = encodings.encodeTransfer(value, encodings.BASE64)
+            elif isinstance(line.value, bytes) and encodings.transferEncoding(line) is None:
+                raise NativeValueError(
+                    f"{line.name} value is bytes: set ENCODING=b, or give a string",
+                    line.lineNumber,
+                    code="invalid-value",
+                    property_name=line.name,
+                )
             elif isTextValue(line):
                 line.value = escapeText(line, line.value)
             line.encoded = True
@@ -1120,13 +1127,14 @@ class VCard4_0(VCard3_0):
     @classmethod
     def dataUri(cls, line):
         """
-        Return (params, singletonparams, value) to write a base64 (3.0-style
-        ENCODING=b) line as a data: URI, or None if it isn't one to convert.
+        Return (params, singletonparams, value) to write a line whose value
+        is bytes (set from code, or read from a 3.0-style ENCODING=b) as a
+        data: URI, or None if it isn't one to convert.
         The media type comes from MEDIATYPE, else a format type (TYPE=JPEG,
         or bare JPEG), else application/octet-stream; format types are
         dropped from TYPE, other types kept.
         """
-        if encodings.transferEncoding(line) != encodings.BASE64 or not isinstance(line.value, bytes):
+        if not isinstance(line.value, bytes) or encodings.transferEncoding(line) not in (encodings.BASE64, None):
             return None
         if cls.defaultValueType(line) != "uri":
             return None
