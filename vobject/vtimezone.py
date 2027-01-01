@@ -20,7 +20,7 @@ import datetime
 import itertools
 import re
 
-from .base import ParseError
+from .errors import ParseError
 
 # Most RRULEs in one VTIMEZONE: every lookup evaluates each of them.  The most
 # complex zones in the Olsen database need 24, and vobject writes up to 109.

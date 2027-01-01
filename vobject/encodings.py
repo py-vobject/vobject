@@ -18,6 +18,8 @@ is up to the caller.
 import binascii
 import logging
 
+from .errors import ParseError, VObjectError
+
 logger = logging.getLogger(__name__)
 
 BASE64 = "BASE64"
@@ -141,8 +143,6 @@ def decodeText(data, charset, chain, line, strict=False, object_charset=None):
             return data.decode(charset)
         except (LookupError, ValueError) as ex:
             if strict:
-                from .base import ParseError  # pylint: disable=import-outside-toplevel,cyclic-import
-
                 raise ParseError(f"Can't decode {line.name} as {charset}: {ex}", line.lineNumber) from ex
             logger.warning("Can't decode %s as %s (%s); trying other charsets", line.name, charset, ex)
     for candidate in [*([object_charset] if object_charset else []), "utf-8", *chain]:
@@ -215,8 +215,6 @@ def encodeQuotedPrintable(line, value, default_charset="utf-8"):
     try:
         data = value if isinstance(value, bytes) else str(value).encode(charset)
     except (LookupError, ValueError) as ex:
-        from .base import VObjectError  # pylint: disable=import-outside-toplevel,cyclic-import
-
         raise VObjectError(f"Can't encode {line.name} as {charset}: {ex}", line.lineNumber) from ex
     return encodeTransfer(data, QUOTED_PRINTABLE)
 

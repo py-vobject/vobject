@@ -12,6 +12,9 @@ import re
 import sys
 
 from . import encodings
+
+# All four are also part of this module's API: existing code imports them from here
+from .errors import NativeError, ParseError, ValidateError, VObjectError  # noqa: F401  # pylint: disable=unused-import
 from .linebuffer import LogicalLineBuffer
 
 # Removed python 2 compatibility code : flake8 fixes
@@ -896,33 +899,6 @@ class Component(VBase):
         if isinstance(self, Component):
             for line in self.getChildren():
                 line.prettyPrint(level + 1, tabwidth)
-
-
-class VObjectError(Exception):
-    def __init__(self, msg, lineNumber=None):
-        self.msg = msg
-        if lineNumber is not None:
-            self.lineNumber = lineNumber
-
-    def __str__(self):
-        if hasattr(self, "lineNumber"):
-            return f"At line {self.lineNumber}: {self.msg}"
-        else:
-            return repr(self.msg)
-
-
-class ParseError(VObjectError):
-    def __init__(self, msg, line_number=None, *, inputs=None):
-        super().__init__(msg, line_number)
-        self.inputs = inputs
-
-
-class ValidateError(VObjectError):
-    pass
-
-
-class NativeError(VObjectError):
-    pass
 
 
 # --------- Parsing functions and parseLine regular expressions ----------------

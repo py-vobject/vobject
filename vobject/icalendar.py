@@ -33,10 +33,6 @@ from . import behavior, encodings
 from .base import (
     Component,
     ContentLine,
-    NativeError,
-    ParseError,
-    ValidateError,
-    VObjectError,
     backslashEscape,
     foldOneLine,
     get_product_id,
@@ -45,6 +41,7 @@ from .base import (
     registerBehavior,
     strictReading,
 )
+from .errors import NativeError, ParseError, ValidateError, VObjectError
 from .vtimezone import MONTH_DAYS, Observance, VTimezoneInfo
 
 # ------------------------------- Constants ------------------------------------

@@ -1,4 +1,5 @@
 from . import base
+from .errors import NativeError, ValidateError, VObjectError
 
 
 # ------------------------ Abstract class for behavior --------------------------
@@ -61,7 +62,7 @@ class Behavior:
 
     def __init__(self):
         err = "Behavior subclasses are not meant to be instantiated"
-        raise base.VObjectError(err)
+        raise VObjectError(err)
 
     @classmethod
     def validate(cls, obj, raiseException=False, complainUnrecognized=False):
@@ -71,7 +72,7 @@ class Behavior:
             The L{ContentLine<base.ContentLine>} or
             L{Component<base.Component>} to be validated.
         @param raiseException:
-            If True, raise a L{base.ValidateError} on validation failure.
+            If True, raise a L{errors.ValidateError} on validation failure.
             Otherwise return a boolean.
         @param complainUnrecognized:
             If True, fail to validate if an uncrecognized parameter or child is
@@ -79,7 +80,7 @@ class Behavior:
 
         """
         if not cls.allowGroup and obj.group is not None:
-            raise base.VObjectError(f"{obj} has a group, but this object doesn't support groups")
+            raise VObjectError(f"{obj} has a group, but this object doesn't support groups")
         if isinstance(obj, base.ContentLine):
             return cls.lineValidate(obj, raiseException, complainUnrecognized)
         elif isinstance(obj, base.Component):
@@ -92,15 +93,15 @@ class Behavior:
             for key, val in cls.knownChildren.items():
                 if count.get(key, 0) < val[0]:
                     if raiseException:
-                        raise base.ValidateError(f"{cls.name} components must contain at least {val[0]} {key}")
+                        raise ValidateError(f"{cls.name} components must contain at least {val[0]} {key}")
                     return False
                 if val[1] and count.get(key, 0) > val[1]:
                     if raiseException:
-                        raise base.ValidateError(f"{cls.name} components cannot contain more than {val[1]} {key}")
+                        raise ValidateError(f"{cls.name} components cannot contain more than {val[1]} {key}")
                     return False
             return True
         else:
-            raise base.VObjectError(f"{obj} is not a Component or Contentline")
+            raise VObjectError(f"{obj} is not a Component or Contentline")
 
     @classmethod
     def cardinalityKey(cls, child):
@@ -164,7 +165,7 @@ class Behavior:
         """
         Inverse of transformToNative.
         """
-        raise base.NativeError("No transformFromNative defined")
+        raise NativeError("No transformFromNative defined")
 
     @classmethod
     def writeNativeValues(cls, obj):

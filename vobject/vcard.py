@@ -13,8 +13,6 @@ from .base import (
     ByteSink,
     Component,
     ContentLine,
-    ValidateError,
-    VObjectError,
     backslashEscape,
     basestring,
     isTextValue,
@@ -22,6 +20,7 @@ from .base import (
     str_,
     strictReading,
 )
+from .errors import ValidateError, VObjectError
 from .icalendar import MultiTextBehavior, stringToTextValues
 from .values import ClientPidMap, DateAndOrTime, Gender, Geo, LanguageTag, Timestamp, Uri, UtcOffset
 

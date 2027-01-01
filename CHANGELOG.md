@@ -398,6 +398,8 @@ More Details
   * Converting from UTC uses each observance's TZOFFSETFROM.  dateutil could
     give a time an hour out near changes that aren't between standard and
     daylight time.
+* The exceptions are defined in `vobject.errors`.  Importing them from
+  `vobject.base` still works.
 * `getrruleset()` raises `ValueError` for a rule with an `INTERVAL` below 1, or
   whose `BYMONTH` and `BYMONTHDAY` never occur, such as 30 February.  dateutil
   could search for occurrences of these for seconds, or forever.  Expanding
