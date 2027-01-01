@@ -82,7 +82,10 @@ class Behavior:
         """
         if not isinstance(obj, base.VBase):
             raise TypeError(f"expected a Component or ContentLine, not {type(obj).__name__}")
-        if not cls.allowGroup and obj.group is not None:
+        # NICKNAME, CATEGORIES, UID and PRODID share iCalendar's behaviors, so
+        # whether a line may have a group also depends on the object it's in.
+        allowGroup = cls.allowGroup or getattr(obj.parentBehavior, "allowGroup", False)
+        if obj.group is not None and not allowGroup:
             if not raiseException:
                 return False
             raise ValidationError(
