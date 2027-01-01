@@ -153,11 +153,13 @@ class VBase:
                 if behavior is not None:
                     self.setBehavior(behavior, cascade)
                     if isinstance(self, ContentLine) and self.encoded:  # pylint:disable=e1101
-                        self.behavior.decode(self)
+                        with keepSetInCode(self):
+                            self.behavior.decode(self)
             elif isinstance(self, ContentLine):
                 self.behavior = parentBehavior.defaultBehavior
                 if self.encoded and self.behavior:
-                    self.behavior.decode(self)
+                    with keepSetInCode(self):
+                        self.behavior.decode(self)
 
     def setBehavior(self, behavior, cascade=True):
         """Set behavior. If cascade is True, autoBehavior all descendants."""
@@ -180,7 +182,8 @@ class VBase:
         else:
             self_orig = copy.copy(self)
             try:
-                return self.behavior.transformToNative(self)
+                with keepSetInCode(self):
+                    return self.behavior.transformToNative(self)
             except Exception as e:
                 if isinstance(e, ParseError):
                     e.locate(self)
@@ -203,7 +206,8 @@ class VBase:
         if self.isNative and self.behavior and self.behavior.hasNative:
             value_type = type(getattr(self, "value", self)).__name__
             try:
-                return self.behavior.transformFromNative(self)
+                with keepSetInCode(self):
+                    return self.behavior.transformFromNative(self)
             except Exception as e:
                 if isinstance(e, NativeValueError):
                     e.locate(self)
@@ -259,7 +263,8 @@ class VBase:
         such as VERSION, PRODID, or an event's UID and DTSTAMP; they stay.
         conform (default True): first make what doesn't conform to the spec
         conform where it has a valid equivalent, such as a vCard ENCODING
-        spelling, undone afterwards; validate then checks the result.  With
+        spelling, undone afterwards; validate then checks the result.  This
+        includes the VALUE and ENCODING that bytes or a URL need.  With
         conform=False, a value the version can't represent as given raises.
         transfer_encoding (vCard 2.1): "8bit" (default) lets conforming use
         ENCODING=8BIT for non-ASCII text; "qp" asks for 7-bit-clean output,
@@ -290,8 +295,10 @@ class VBase:
         if behavior:
             if DEBUG:
                 logger.debug("serializing %s with behavior %s", self.name, self.behavior)
-            undoNative = behavior.writeNativeValues(self)
+            undoParameters = fitParameters(self, behavior) if conform else None
+            undoNative = None
             try:
+                undoNative = behavior.writeNativeValues(self)
                 undo = (
                     behavior.conform(self, transfer_encoding=transfer_encoding, output=output, charset=object_charset)
                     if conform
@@ -305,6 +312,8 @@ class VBase:
             finally:
                 if undoNative is not None:
                     undoNative()
+                if undoParameters is not None:
+                    undoParameters()
         else:
             if DEBUG:
                 logger.debug("serializing %s without behavior", self.name)
@@ -360,6 +369,49 @@ class VBase:
             conform=conform,
             transfer_encoding=transfer_encoding,
         )
+
+
+@contextlib.contextmanager
+def keepSetInCode(obj):
+    """
+    While a behavior converts obj's value between its forms, don't take that
+    for a value set by the caller (see ContentLine.value).
+    """
+    if not isinstance(obj, ContentLine):
+        yield
+        return
+    before = obj.setInCode
+    try:
+        yield
+    finally:
+        obj.setInCode = before
+
+
+def fitParameters(obj, behavior):
+    """
+    Give obj, or each of its lines if it's a Component, the VALUE and ENCODING
+    its value needs (see valuetypes.PropertyValueTypes.fittedParameters()).
+    Returns a function that puts back what was there, or None if nothing
+    changed.
+    """
+    lines = obj.lines() if isinstance(obj, Component) else [obj]
+    component = behavior if isinstance(obj, Component) else obj.parentBehavior
+    fitted = getattr(component, "fittedParameters", None)
+    if fitted is None:
+        return None
+    saved = []
+    for line in lines:
+        fit = fitted(line)
+        if fit is not None:
+            saved.append((line, line.params, line.singletonparams, line.value))
+            line.params, line.singletonparams = fit
+
+    def undo():
+        for line, params, singles, value in reversed(saved):
+            line.params, line.singletonparams = params, singles
+            line.storeValue(value)
+
+    return undo if saved else None
 
 
 class ByteSink(io.BytesIO):
@@ -453,7 +505,9 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
         A dictionary of parameters and associated lists of values (the list may
         be empty for empty parameters).
     @ivar value:
-        The value of the contentline.
+        The value of the contentline.  Setting it also makes encoded False,
+        isNative True if it's a Python object that the behavior converts to
+        text, and setInCode True.
     @ivar singletonparams:
         A list of parameters for which it's unclear if the string represents the
         parameter name or the parameter value. In vCard 2.1, "The value string
@@ -463,9 +517,14 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
         A boolean describing whether the data in the content line is encoded.
         Generally, text read from a serialized vCard or vCalendar should be
         considered encoded.  Data added programmatically should not be encoded.
+    @ivar setInCode:
+        Whether the value was set by the caller, not read from a file.  If so,
+        serialize() may change the parameters to suit it.
     @ivar lineNumber:
         An optional line number associated with the contentline.
     """
+
+    setInCode = False  # for pickles from older versions
 
     def __init__(self, name, params, value, group=None, encoded=False, isNative=False, lineNumber=None, *args, **kwds):
         """
@@ -484,7 +543,8 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
         # (line endings, longest physical line in octets), recorded by the
         # reader for lexical checks; None for lines built in code.
         self.lexical = None
-        self.value = value
+        self.storeValue(value)
+        self.setInCode = not encoded
 
         def updateTable(x):
             if len(x) == 1:
@@ -495,6 +555,24 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
 
         list(map(updateTable, params))
 
+    @property
+    def value(self):
+        # Kept in __dict__ under the same name, as when it was a plain
+        # attribute, for copies and for pickles from older versions.
+        return self.__dict__["value"]
+
+    @value.setter
+    def value(self, value):
+        self.storeValue(value)
+        self.encoded = False
+        self.setInCode = True
+        if self.behavior and self.behavior.hasNative and not isinstance(value, str):
+            self.isNative = True
+
+    def storeValue(self, value):
+        """Change the value without changing anything else (internal)."""
+        self.__dict__["value"] = value
+
     @classmethod
     def duplicate(cls, copyit):
         newcopy = cls("", {}, "")
@@ -504,8 +582,9 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
     def copy(self, copyit):
         super().copy(copyit)
         self.name = copyit.name
-        self.value = copy.copy(copyit.value)
-        self.encoded = self.encoded
+        self.storeValue(copy.copy(copyit.value))
+        self.encoded = copyit.encoded
+        self.setInCode = copyit.setInCode
         self.params = copy.copy(copyit.params)
         for k, v in self.params.items():
             self.params[k] = copy.copy(v)
@@ -1412,7 +1491,8 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
         startedEncoded = obj.encoded
         if obj.behavior and not startedEncoded:
             try:
-                obj.behavior.encode(obj)
+                with keepSetInCode(obj):
+                    obj.behavior.encode(obj)
             except (AttributeError, TypeError, ValueError) as e:
                 raise unwritableValue(obj, e) from e
 
@@ -1478,7 +1558,8 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
                 foldOneLine(outbuf, s.getvalue(), lineLength)
         finally:
             if obj.behavior and not startedEncoded:
-                obj.behavior.decode(obj)
+                with keepSetInCode(obj):
+                    obj.behavior.decode(obj)
 
     return buf or outbuf.getvalue()
 

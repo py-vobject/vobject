@@ -17,6 +17,11 @@ have one fixed format:
 ``uri`` is spelled ``VALUE=URL`` in vCard 2.1.
 """
 
+import re
+
+from . import encodings
+from .values import Uri
+
 
 def _text(names):
     return dict.fromkeys(names.split(), ("text",))
@@ -128,6 +133,14 @@ ICALENDAR = {
 }
 
 
+# These need a VALUE parameter even for the first type listed (RFC 7986 and
+# RFC 9253).  REFRESH-INTERVAL does too, but isn't a link or binary data.
+ICALENDAR_VALUE_REQUIRED = frozenset(("CONFERENCE", "IMAGE", "LINK", "SOURCE"))
+
+# What a str must look like to be taken for a URI where it could be other text.
+_URI_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:\S+")
+
+
 class PropertyValueTypes:
     """Mixin for a component's behavior: look its properties up in a table."""
 
@@ -150,3 +163,114 @@ class PropertyValueTypes:
     def defaultValueType(cls, line):
         """line's value type without a VALUE parameter: text if unknown."""
         return (cls.allowedValueTypes(line) or ("text",))[0]
+
+    # How this format writes bytes: the ENCODING for base64, or None if it
+    # has none.
+    base64Encoding = None
+    # How VALUE names the types fittedParameters() may have to name.
+    valueNames = {}
+    # Properties that need VALUE even for their default type.
+    valueRequired = frozenset()
+
+    @classmethod
+    def fittedParameters(cls, line):
+        """
+        Return ``(params, singletonparams)`` with the VALUE and ENCODING that
+        line's value needs, or None if its own are right (or this can't tell).
+
+        Bytes are binary, a Uri is a URI, and any other str has the property's
+        default type or, if that's binary, text or a URI, whichever the
+        property allows.  VALUE and ENCODING stay as they are if they suit the
+        value.  A value read from a file isn't second-guessed, unless it's
+        bytes that couldn't be written otherwise.
+        """
+        if line.encoded:
+            return None
+        if isinstance(line.value, bytes):
+            fitted = cls._binaryParameters(line)
+        elif isinstance(line.value, str) and line.setInCode:
+            fitted = cls._stringParameters(line)
+        else:
+            return None
+        return None if fitted == (line.params, line.singletonparams) else fitted
+
+    @staticmethod
+    def _givenType(line):
+        """The type line's VALUE names, in lower case, or None without one."""
+        values = line.params.get("VALUE")
+        if not values:
+            return None
+        kind = str(values[0]).lower()
+        return "uri" if kind == "url" else kind
+
+    @classmethod
+    def _withValue(cls, line, params, kind):
+        """params with the VALUE that says line's value is a kind, if it needs one."""
+        params = {name: values for name, values in params.items() if name != "VALUE"}
+        name = line.name.upper()
+        needed = cls.allowedValueTypes(line) is None or kind != cls.defaultValueType(line)
+        if (needed or name in cls.valueRequired) and kind in cls.valueNames:
+            params["VALUE"] = [cls.valueNames[kind]]
+        return params
+
+    @classmethod
+    def _withoutEncoding(cls, line):
+        """line's (params, singletonparams) without its ENCODING."""
+        params = {name: values for name, values in line.params.items() if name != "ENCODING"}
+        return params, [p for p in line.singletonparams if p.upper() not in encodings.BARE_ENCODINGS]
+
+    @classmethod
+    def _binaryParameters(cls, line):
+        allowed = cls.allowedValueTypes(line)
+        if cls.base64Encoding is None or (allowed is not None and "binary" not in allowed):
+            return None
+        named = encodings.encodingsNamed(line)
+        if named and not (line.setInCode and named == [encodings.BASE64]):
+            return None
+        params, singles = line.params, line.singletonparams
+        if not named:
+            params, singles = cls._withoutEncoding(line)
+            params["ENCODING"] = [cls.base64Encoding]
+        if cls._givenType(line) not in ("binary", "inline"):  # vCard 2.1 has INLINE
+            params = cls._withValue(line, params, "binary")
+        return params, singles
+
+    @classmethod
+    def _stringParameters(cls, line):
+        allowed = cls.allowedValueTypes(line)
+        given = cls._givenType(line)
+        isUri = isinstance(line.value, Uri) and (allowed is None or "uri" in allowed)
+        if allowed is None and not isUri:
+            return None
+        looksLikeUri = isUri or _URI_RE.fullmatch(line.value) is not None
+        params, singles = line.params, line.singletonparams
+        if encodings.encodingsNamed(line) == [encodings.BASE64]:
+            canBeData = isUri or "binary" in allowed or allowed[0] == "uri"
+            if not (canBeData and looksLikeUri):
+                return None  # text to write as base64, as its ENCODING says
+            params, singles = cls._withoutEncoding(line)
+
+        if isUri:
+            kind = "uri"
+        elif allowed[0] != "binary":
+            kind = allowed[0]
+        else:
+            kind = "text" if "text" in allowed else "uri"
+        if cls._suitsString(given, kind, allowed, looksLikeUri):
+            return params, singles
+        return cls._withValue(line, params, kind), singles
+
+    @staticmethod
+    def _suitsString(given, kind, allowed, looksLikeUri):
+        """
+        True if a str that would be written as kind can keep the VALUE it has,
+        given; allowed is the types its property can have (None for any).
+        """
+        if given is None or given == "binary":
+            return False
+        if allowed is None:
+            return True
+        if given == "uri" and kind == "text":
+            return "uri" in allowed and looksLikeUri
+        # Other properties aren't this method's business, such as a date
+        return given in allowed or not {"binary", "uri"} & set(allowed)

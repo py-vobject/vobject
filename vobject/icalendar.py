@@ -821,6 +821,9 @@ class VCalendarComponentBehavior(valuetypes.PropertyValueTypes, behavior.Behavio
     paramCaretEscaping = True  # RFC 6868 updates RFC 5545
 
     valueTypes = valuetypes.ICALENDAR
+    valueRequired = valuetypes.ICALENDAR_VALUE_REQUIRED
+    base64Encoding = "BASE64"
+    valueNames = {"binary": "BINARY", "uri": "URI", "text": "TEXT"}
     # Everything but a URI: most have a behavior of their own instead.
     escapedTypes = frozenset(types[0] for types in valuetypes.ICALENDAR.values()) - {"uri"}
 

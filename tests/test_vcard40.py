@@ -367,12 +367,12 @@ def test_uri_replaced_with_bytes(line, written):
     assert _lines(card, "PHOTO") == [written]
 
 
-@pytest.mark.parametrize("version,options", [("4.0", {"conform": False}), ("3.0", {}), ("2.1", {})])
-def test_bytes_that_cannot_be_written_raise(version, options):
+@pytest.mark.parametrize("version", ["4.0", "3.0", "2.1"])
+def test_bytes_that_cannot_be_written_raise(version):
     card = vobject.vCard(version=version)
     card.add("fn").value = "x"
     photo = card.add("photo")
     photo.value_param = "uri"
     photo.value = b"\xff\xd8"
     with pytest.raises(NativeValueError, match="PHOTO value is bytes"):
-        card.serialize(**options)
+        card.serialize(conform=False)

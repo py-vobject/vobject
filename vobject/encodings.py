@@ -197,15 +197,14 @@ def _decodeChildren(component, from_str, chain, strict, object_charset=None):
         encoding = transferEncoding(child)
         charset = child.params.get("CHARSET", [None])[0]
         if encoding == BASE64:
-            child.value = child.value.decode("latin-1")
+            child.storeValue(child.value.decode("latin-1"))
         elif encoding == QUOTED_PRINTABLE:
-            child.value = decodeText(
-                decodeTransfer(child.value, QUOTED_PRINTABLE), charset, chain, child, strict, object_charset
-            )
+            data = decodeTransfer(child.value, QUOTED_PRINTABLE)
+            child.storeValue(decodeText(data, charset, chain, child, strict, object_charset))
         elif from_str:
-            child.value = child.value.decode("utf-8", "surrogateescape")
+            child.storeValue(child.value.decode("utf-8", "surrogateescape"))
         else:
-            child.value = decodeText(child.value, charset, chain, child, strict, object_charset)
+            child.storeValue(decodeText(child.value, charset, chain, child, strict, object_charset))
 
 
 def encodeQuotedPrintable(line, value, default_charset="utf-8"):

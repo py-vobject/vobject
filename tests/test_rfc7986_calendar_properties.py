@@ -101,16 +101,18 @@ def test_string_is_one_value():
 
 
 @pytest.mark.parametrize("name", ["ATTACH", "IMAGE"])
-def test_bytes_need_base64(name):
-    """Bytes without ENCODING=BASE64 raise, rather than being written as b'...'."""
+def test_bytes_are_written_as_base64(name):
+    """Bytes get the parameters they need; with conform=False they raise, rather than being written as b'...'."""
     cal = vobject.iCalendar()
     event = cal.add("vevent")
     event.add("uid").value = "1"
     event.add("dtstart").value = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
     line = event.add(name.lower())
     line.value = b"\x01\x02"
+    assert f"{name};ENCODING=BASE64;VALUE=BINARY:AQI=" in cal.serialize()
+    assert line.params == {}
     with pytest.raises(vobject.base.NativeValueError, match=name):
-        cal.serialize()
+        cal.serialize(conform=False)
 
     line.encoding_param = "BASE64"
     line.value_param = "BINARY"

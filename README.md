@@ -283,6 +283,20 @@ serializing will add any required computable attributes (like 'VERSION')
     N:  Jeffrey  Harris
 ```
 
+Binary data and URLs need no parameters: set the value, and the `ENCODING` and
+`VALUE` that the card's version needs are added when it's written.  Use `Uri`
+where a plain string would be text:
+
+```
+>>> from vobject.values import Uri
+>>> card = vobject.vCard(version="4.0")
+>>> card.add('fn').value = "Jeffrey Harris"
+>>> card.add('photo').value = b"..."
+>>> card.add('tel').value = Uri("tel:+1-555-0100")
+>>> card.serialize()
+'BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Jeffrey Harris\r\nPHOTO:data:application/octet-stream;base64,Li4u\r\nTEL;VALUE=uri:tel:+1-555-0100\r\nEND:VCARD\r\n'
+```
+
 #### Parsing vCard objects
 
 ```

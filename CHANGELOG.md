@@ -210,8 +210,27 @@ More Details
   * `bytes` set from code, as in `card.photo.value = data`, are written as a
     `data:` URI too, without needing `ENCODING=b`.  They were written as
     Python shows them, `PHOTO:b'\xff\xd8...'`.  Where `bytes` can't be
-    written, such as `PHOTO;VALUE=uri` in vCard 3.0, `serialize()` raises
-    `NativeValueError`.
+    written, such as in a `NOTE`, `serialize()` raises `NativeValueError`.
+* `serialize()` works out the `VALUE` and `ENCODING` that `bytes` and URLs set
+  from code need, in every version, so code doesn't have to set them.
+  * `bytes` in a `PHOTO`, `LOGO`, `SOUND`, `KEY`, `ATTACH`, `IMAGE` or unknown
+    property are written as base64, as in `PHOTO;ENCODING=b:...`, or as a
+    `data:` URI in vCard 4.0.  They raised an error without an `ENCODING`.
+  * A `vobject.values.Uri` is written as a URI wherever one is allowed, as in
+    `TEL;VALUE=uri:tel:+1-555-0100` (vCard 4.0).  A plain `str` has the
+    property's default type or, where that's binary, is a URL: in vCard 3.0,
+    `card.photo.value = "http://..."` is written as `PHOTO;VALUE=uri:http://...`.
+    A 3.0 `KEY` can't be a URL, so there it's `VALUE=text`.
+  * `IMAGE`, `CONFERENCE`, `LINK` and `SOURCE` get the `VALUE=URI` they need.
+  * Parameters that suit the value are kept, and ones that contradict it are
+    replaced: setting a base64 `PHOTO` to a URL wrote the URL as base64.
+  * The line's own parameters don't change, and values read from a file and
+    not set again are written with the parameters they had.  With
+    `conform=False`, nothing is added.
+* Setting a line's `value` also updates its `encoded` and `isNative`, so a
+  `datetime` can be set on a line read with `transform=False`.
+* `ContentLine.duplicate()` keeps `encoded`.
+* A `PHOTO` line's own `serialize()` returns the text, instead of `None`.
 * `vobject.vCard(version="4.0")` creates a vCard 4.0 card.
 * vCard 3.0 and 4.0 `NICKNAME` is a list of nicknames, as RFC 2426 and
   RFC 6350 define it (like `CATEGORIES`): `NICKNAME:Johnny,JQP` reads as

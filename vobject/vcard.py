@@ -453,6 +453,8 @@ class VCard3_0(valuetypes.PropertyValueTypes, VCardBehavior):
 
     # Properties whose default value type isn't text.
     valueTypes = valuetypes.VCARD_3_0
+    base64Encoding = "b"
+    valueNames = {"uri": "uri", "text": "text"}  # ENCODING says it's binary
 
     @classmethod
     def valueType(cls, line):
@@ -606,13 +608,14 @@ class VCard3_0(valuetypes.PropertyValueTypes, VCardBehavior):
             if native is not None:
                 text, value_type = native
                 saved.append((line, line.value, line.params))
-                line.value = text
+                line.storeValue(text)
                 if value_type is not None:
                     line.params = {**line.params, "VALUE": [value_type]}
 
         def undo():
             for line, value, params in reversed(saved):
-                line.value, line.params = value, params
+                line.storeValue(value)
+                line.params = params
 
         return undo if saved else None
 
@@ -620,7 +623,7 @@ class VCard3_0(valuetypes.PropertyValueTypes, VCardBehavior):
     def after_read(cls, obj):
         """Give values their value type's class (see typedValue())."""
         for line in obj.lines():
-            line.value = cls.typedValue(line)
+            line.storeValue(cls.typedValue(line))
 
     @classmethod
     def structuredProblem(cls, line):
@@ -815,6 +818,8 @@ class VCard2_1(VCard3_0):
         return _preferenceOf(_typesOf21(line))
 
     valueTypes = valuetypes.VCARD_2_1
+    base64Encoding = "BASE64"
+    valueNames = {"uri": "URL"}
     # vCard 2.1 requires only VERSION: N "should" be there, FN is optional.
     # NICKNAME isn't a 2.1 property: left as text.
     knownChildren = {
@@ -1040,6 +1045,7 @@ class VCard4_0(VCard3_0):
     versionString = "4.0"
     encodingRules = encodings.VCARD_4_0
     valueTypes = valuetypes.VCARD_4_0
+    base64Encoding = None  # bytes are written as a data: URI: see dataUri()
     extendedDateForm = False  # RFC 6350's basic form: 19960415, -0500
     tzOffsetValue = "utc-offset"  # RFC 6350 6.5.1: "Value and parameter MUST match"
     tzNameValue = None  # text is the default
@@ -1093,7 +1099,8 @@ class VCard4_0(VCard3_0):
         """
         if not isinstance(line.value, bytes) or encodings.transferEncoding(line) not in (encodings.BASE64, None):
             return None
-        if cls.defaultValueType(line) != "uri":
+        unknown = cls.allowedValueTypes(line) is None
+        if cls.defaultValueType(line) != "uri" and not unknown:
             return None
         params = {k: list(v) for k, v in line.params.items() if k not in ("ENCODING", "VALUE")}
         singles = [p for p in line.singletonparams if p.upper() not in encodings.BARE_ENCODINGS]
@@ -1110,6 +1117,8 @@ class VCard4_0(VCard3_0):
             if not params["TYPE"]:
                 del params["TYPE"]
         singles = [p for p in singles if not _isFormatType(p)]
+        if unknown:
+            params["VALUE"] = ["uri"]  # its default is text
         return params, singles, Uri.from_data(line.value, media_type)
 
     @classmethod
@@ -1125,7 +1134,8 @@ class VCard4_0(VCard3_0):
             data_uri = cls.dataUri(line)
             if data_uri is not None:
                 converted.append((line, line.params, line.singletonparams, line.value))
-                line.params, line.singletonparams, line.value = data_uri
+                line.params, line.singletonparams, value = data_uri
+                line.storeValue(value)
         undoParent = super().conform(obj, transfer_encoding, output, charset)
         saved = []
         for line in obj.lines():
@@ -1139,7 +1149,8 @@ class VCard4_0(VCard3_0):
                 line.params = params
             undoParent()
             for line, params, singles, value in reversed(converted):
-                line.params, line.singletonparams, line.value = params, singles, value
+                line.params, line.singletonparams = params, singles
+                line.storeValue(value)
 
         return undo
 
@@ -1329,7 +1340,7 @@ class Photo(VCardBinaryBehavior):
         """
         if wacky_apple_photo_serialize:
             lineLength = REALLY_LARGE
-        VCardTextBehavior.serialize(obj, buf, lineLength, validate, *args, **kwargs)
+        return VCardTextBehavior.serialize(obj, buf, lineLength, validate, *args, **kwargs)
 
 
 registerBehavior(Photo)
