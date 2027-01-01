@@ -131,6 +131,9 @@ More Details
   a DATE-TIME EXDATE or RDATE has a time zone; they're matched as UNTIL is.
 * `getrruleset()` includes the start of every period in an RDATE with
   several PERIOD values; only the first was used (#211, #220).
+* `getrruleset()` keeps the last occurrence when a UTC UNTIL falls in
+  the repeated hour after clocks go back and its local time appears
+  earlier than the occurrence.
 * `getrruleset()` includes the day of a DATE-valued UNTIL when DTSTART is a
   floating DATE-TIME, as it does when DTSTART has a timezone.
 * A VTIMEZONE generated for a `datetime.timezone` has a STANDARD component.

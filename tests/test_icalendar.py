@@ -644,6 +644,35 @@ NEW_YORK_VTIMEZONE = (
 )
 
 
+@pytest.mark.parametrize("vtimezone", [True, False])
+@pytest.mark.parametrize(
+    "start, until, expected",
+    [
+        # The first 01:45 is 05:45 UTC, before the second 01:30 (06:30 UTC).
+        # See RFC 5545 sections 3.3.5 and 3.3.10.
+        ("20241102T014500", "20241103T054459Z", ["20241102T054500Z"]),
+        ("20241102T014500", "20241103T054500Z", ["20241102T054500Z", "20241103T054500Z"]),
+        ("20241102T014500", "20241103T063000Z", ["20241102T054500Z", "20241103T054500Z"]),
+        # In spring, 06:30 UTC is still 01:30 EST, before the gap at 02:00.
+        ("20240309T023000", "20240310T063000Z", ["20240309T073000Z"]),
+    ],
+)
+def test_utc_until_at_clock_change(vtimezone, start, until, expected):
+    raw = (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:test\r\n" + (NEW_YORK_VTIMEZONE if vtimezone else "") + "BEGIN:VEVENT\r\n"
+        "UID:test\r\n"
+        "DTSTAMP:20240101T120000Z\r\n"
+        f"DTSTART;TZID=America/New_York:{start}\r\n"
+        f"RRULE:FREQ=DAILY;UNTIL={until}\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+    starts = vobject.readOne(raw).vevent.getrruleset()
+    assert [dt.astimezone(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ") for dt in starts] == expected
+
+
 def new_york_weekly_event(date_property, vtimezone=True):
     """A weekly 09:00 America/New_York event that starts before and runs past the DST change."""
     return (
