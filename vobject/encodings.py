@@ -18,6 +18,8 @@ is up to the caller.
 import binascii
 import logging
 
+from .errors import InvalidValueError, SerializationError
+
 logger = logging.getLogger(__name__)
 
 BASE64 = "BASE64"
@@ -134,16 +136,19 @@ def decodeText(data, charset, chain, line, strict=False, object_charset=None):
     Decode a value's bytes to text: with its declared CHARSET, else (or if
     that fails) the object's charset if given, strict UTF-8, then each
     charset in chain, then latin-1, which can't fail.  A declared CHARSET that's unknown or can't decode the
-    value logs a warning, or raises ParseError if strict.
+    value logs a warning, or raises InvalidValueError if strict.
     """
     if charset:
         try:
             return data.decode(charset)
-        except (LookupError, UnicodeDecodeError) as ex:
+        except (LookupError, ValueError) as ex:
             if strict:
-                from .base import ParseError  # pylint: disable=import-outside-toplevel,cyclic-import
-
-                raise ParseError(f"Can't decode {line.name} as {charset}: {ex}", line.lineNumber) from ex
+                raise InvalidValueError(
+                    f"Can't decode {line.name} as {charset}: {ex}",
+                    line.lineNumber,
+                    code="invalid-charset",
+                    property_name=line.name,
+                ) from ex
             logger.warning("Can't decode %s as %s (%s); trying other charsets", line.name, charset, ex)
     for candidate in [*([object_charset] if object_charset else []), "utf-8", *chain]:
         try:
@@ -209,15 +214,18 @@ def encodeQuotedPrintable(line, value, default_charset="utf-8"):
     quoted-printable encoded in the line's CHARSET, or default_charset (the
     object's charset, UTF-8 unless given) if it has none.
 
-    Raises VObjectError if the CHARSET can't encode it.
+    Raises SerializationError if the CHARSET can't encode it.
     """
     charset = line.params.get("CHARSET", [default_charset])[0]
     try:
         data = value if isinstance(value, bytes) else str(value).encode(charset)
-    except (LookupError, UnicodeEncodeError) as ex:
-        from .base import VObjectError  # pylint: disable=import-outside-toplevel,cyclic-import
-
-        raise VObjectError(f"Can't encode {line.name} as {charset}: {ex}", line.lineNumber) from ex
+    except (LookupError, ValueError) as ex:
+        raise SerializationError(
+            f"Can't encode {line.name} as {charset}: {ex}",
+            line.lineNumber,
+            code="invalid-charset",
+            property_name=line.name,
+        ) from ex
     return encodeTransfer(data, QUOTED_PRINTABLE)
 
 

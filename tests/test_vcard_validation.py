@@ -5,7 +5,7 @@ import logging
 import pytest
 
 import vobject
-from vobject.base import ValidateError
+from vobject.base import ValidationError
 
 
 def _read(*lines, version="4.0"):
@@ -25,7 +25,7 @@ def test_3_0_requires_n():
     """RFC 2426 sec. 5: VERSION, N and FN MUST be present."""
     card = _read("FN:x", version="3.0")
     assert not _valid(card)
-    with pytest.raises(ValidateError, match="at least 1 N"):
+    with pytest.raises(ValidationError, match="at least 1 N"):
         card.serialize(add_implicit=False)
 
 
@@ -43,7 +43,7 @@ def test_3_0_existing_n_kept():
 
 
 def test_3_0_requires_fn():
-    with pytest.raises(ValidateError, match="at least 1 FN"):
+    with pytest.raises(ValidationError, match="at least 1 FN"):
         _read("N:x;;;;", version="3.0").serialize()
 
 
@@ -67,7 +67,7 @@ def test_4_0_n_optional_fn_required():
     card = _read("FN:x")
     assert _valid(card)
     assert "\r\nN:" not in card.serialize()
-    with pytest.raises(ValidateError, match="at least 1 FN"):
+    with pytest.raises(ValidationError, match="at least 1 FN"):
         _read("N:x;;;;").serialize()
 
 
@@ -96,7 +96,7 @@ def test_4_0_at_most_one(name, value):
     assert _valid(_read("FN:x", f"{name}:{value}"))
     card = _read("FN:x", f"{name}:{value}", f"{name}:{value}")
     assert not _valid(card)
-    with pytest.raises(ValidateError, match=f"(at most one|more than 1) {name}"):
+    with pytest.raises(ValidationError, match=f"(at most one|more than 1) {name}"):
         card.serialize()
 
 
@@ -124,7 +124,7 @@ def test_4_0_pref_valid(pref):
 def test_4_0_pref_invalid(pref):
     card = _read("FN:x", f"TEL;PREF={pref}:tel:1")
     assert not _valid(card)
-    with pytest.raises(ValidateError, match="PREF must be an integer from 1 to 100"):
+    with pytest.raises(ValidationError, match="PREF must be an integer from 1 to 100"):
         card.serialize()
 
 
@@ -137,7 +137,7 @@ def test_3_0_pref_unchecked():
 
 def test_4_0_member_needs_group():
     card = _read("FN:x", "MEMBER:urn:uuid:1")
-    with pytest.raises(ValidateError, match="MEMBER is only allowed in a card with KIND:group"):
+    with pytest.raises(ValidationError, match="MEMBER is only allowed in a card with KIND:group"):
         card.serialize()
     assert not _valid(_read("FN:x", "KIND:individual", "MEMBER:urn:uuid:1"))
     assert _valid(_read("FN:x", "KIND:group", "MEMBER:urn:uuid:1"))

@@ -393,7 +393,7 @@ def test_org_components_are_text(version, org, value, written):
     """
     ORG components are single text values in every version: a comma is
     part of the text, so ORG with an unescaped comma reads as a string and
-    serializes (it used to give a nested list that raised NativeError).
+    serializes (it used to give a nested list that raised NativeValueError).
     """
     card = vobject.readOne(_vcard(version, f"ORG:{org}"))
     assert card.org.value == value

@@ -5,7 +5,7 @@ import datetime
 import pytest
 
 import vobject
-from vobject.base import ValidateError, VObjectError
+from vobject.base import ValidationError, VObjectError
 
 
 def _names(text):
@@ -28,7 +28,7 @@ def test_vcard_add_implicit():
 
 def test_vcard_add_implicit_off_is_checked():
     """validate checks the card as given, so a missing VERSION fails."""
-    with pytest.raises(ValidateError, match="VERSION"):
+    with pytest.raises(ValidationError, match="VERSION"):
         _built_card().serialize(add_implicit=False)
 
 
@@ -60,7 +60,7 @@ def test_icalendar_add_implicit_off():
 
 
 def test_icalendar_add_implicit_off_is_checked():
-    with pytest.raises(ValidateError):
+    with pytest.raises(ValidationError):
         _built_calendar().serialize(add_implicit=False)
 
 

@@ -28,11 +28,14 @@ More Details
   * A VTIMEZONE is now added for the timezone of RDATE and EXDATE values
     set in code.
   * Mixed value types, or floating date-times mixed with ones in a
-    timezone other than UTC, raise `NativeError` (or `ValidateError` when
+    timezone other than UTC, raise `NativeValueError` (or `ValidationError` when
     validating).
   * `serialize()`, which validates by default, now rejects empty RDATE or
     EXDATE properties and periods in EXDATE; use `validate=False` to write
     them anyway.  `readOne(..., validate=True)` rejects them when parsing.
+* A DTSTART, DTEND, DUE or RECURRENCE-ID read with `VALUE=DATE` and then set
+  to a `datetime` is written without the stale `VALUE=DATE`, which made the
+  next read drop the time.
 * The `vobject.vCard()` factory takes an optional `version` parameter,
   choosing between "2.1" or "3.0" (the default) behaviour.  This is
   visible: `card.behavior` will now be `VCard3_0` or `VCard2_1`.
@@ -61,6 +64,10 @@ More Details
     `CHARSET` can't encode raises `VObjectError`.  In vCard 3.0, which
     doesn't allow quoted-printable, `serialize()` still writes the value
     plain.
+  * `CHARSET=undefined`, or a `CHARSET` with a NUL in it, is handled like
+    any other unusable `CHARSET`, instead of raising `UnicodeError` or
+    `ValueError`.  Writing a base64 text value with an unknown `CHARSET`
+    raises `VObjectError` instead of `LookupError`.
 * vCard `ENCODING` parameters are checked and written per version.
   * `serialize()` writes each version's own spelling: in 3.0,
     `ENCODING=B`, `ENCODING=BASE64` and Apple's bare `BASE64` are written
@@ -129,6 +136,8 @@ More Details
   earlier than the occurrence.
 * `getrruleset()` includes the day of a DATE-valued UNTIL when DTSTART is a
   floating DATE-TIME, as it does when DTSTART has a timezone.
+* A VTIMEZONE generated for a `datetime.timezone` has a STANDARD component.
+  It had only a DAYLIGHT one, which says that DST always applies.
 * `getrruleset()` no longer raises `ValueError` for some HOURLY, MINUTELY
   and SECONDLY rules depending on the time of day it runs:
   `FREQ=HOURLY;INTERVAL=2;BYHOUR=8,10,12` failed at odd hours, and
@@ -162,6 +171,13 @@ More Details
 * Setting `rruleset` (`setrruleset()`) keeps a rule's `BYHOUR`, `BYMINUTE`
   and `BYSECOND`, which were dropped: `FREQ=DAILY;BYHOUR=9,17` was written
   as `FREQ=DAILY`, one occurrence a day at DTSTART's time.
+* Setting `rruleset` (`setrruleset()`) keeps a `BYDAY`, `BYMONTHDAY` or
+  `BYMONTH` that matches DTSTART when it's part of the rule, which were
+  dropped: Friday the 13th (`FREQ=MONTHLY;BYDAY=FR;BYMONTHDAY=13`) was
+  written as `FREQ=MONTHLY;BYDAY=FR`, every Friday, and
+  `FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=5` as `FREQ=YEARLY;BYMONTHDAY=5`,
+  the 5th of every month.  `FREQ=YEARLY;BYMONTHDAY=5` itself, with a
+  DTSTART on the 5th, was written as `FREQ=YEARLY`, once a year.
 * UTC offsets with seconds, such as a historical local mean time of
   +00:20:34, are written with their seconds (`+002034`) in generated
   VTIMEZONEs instead of being cut to `+0020`; an offset that RFC 5545
@@ -211,6 +227,13 @@ More Details
   * A vCard 4.0 value that doesn't match its value type, such as
     `BDAY:circa 1800` without `VALUE=text`, is logged as a warning rather
     than raising: the value is kept as it was written.
+* When a vCard has several instances of a property, eg. `card.tel` and
+  `card.getChildValue("tel")` now return the preferred one, not the first
+  (#66).  That's the lowest `PREF` in vCard 4.0, `TYPE=pref` or a bare
+  `PREF` in 3.0, and `PREF` in 2.1.  Without a preference, or if several
+  are equal, it's still the parsed or set order.  `card.tel_list` keeps
+  their parsed/set order, so `card.tel_list[0]` and
+  `getChildValue("tel", childNumber=0)` are always the first.
 * vCard 3.0 URI properties are no longer backslash-escaped: `URL` (RFC
   2426), `SOURCE`, `IMPP` (RFC 4770), `FBURL`, `CALADRURI`, `CAPURI` and
   `CALURI` (RFC 2739) are written as they were read, so
@@ -264,6 +287,8 @@ More Details
     Google Contacts' vCard 3.0 exports, whose `ADR` has the whole address,
     formatted, as an 8th component.  Empty components at the end, as in
     `N:Doe;John;;;;`, hold nothing and are dropped.
+* An `ORG` whose value is set to a string, as in `card.org.value = "Acme"`,
+  is written as `ORG:Acme`, not split into its letters (`ORG:A;c;m;e`).
 * `repr()` of an `Address` shows the address, not `<Address: {self}>`.
 * `Component.remove()` removes the line it's given, not the first one equal
   to it.  Lines that differ only in their group are equal, so removing
@@ -344,6 +369,18 @@ More Details
   `allowQP=True` is now linear rather than quadratic in the number of
   folded lines (#158).  Input whose first line is only whitespace no
   longer raises `IndexError`.
+* Fix values that NorfairKing/ical's interoperability tests found were
+  changed or refused.
+  * A TZID parameter whose time zone isn't found no longer makes
+    `serialize()` raise `ValidateError`, as it did unless it was on a
+    property like DTSTART.  No VTIMEZONE is written for it.
+  * A VJOURNAL may have more than one DESCRIPTION.
+  * An empty last value in `CATEGORIES`, `RESOURCES`, `NICKNAME` or
+    `REQUEST-STATUS` is kept: `CATEGORIES:a,` is read as `["a", ""]`.
+    Empty units at the end of an `ORG` are still dropped, now all of them:
+    `ORG:Acme;;` is read as `["Acme"]`.
+  * A comma in the address of a VALARM's ATTENDEE is no longer written
+    with a backslash.
 * An empty-valued parameter (like 'CN=;') is now preserved, rather
   than being converted to a 2.1-style singleton param.  Special
   handling for TZID is removed, and an empty ENCODING is treated as no
@@ -364,10 +401,43 @@ More Details
   * Converting from UTC uses each observance's TZOFFSETFROM.  dateutil could
     give a time an hour out near changes that aren't between standard and
     daylight time.
-* `getrruleset()` raises `ValueError` for a rule with an `INTERVAL` below 1, or
-  whose `BYMONTH` and `BYMONTHDAY` never occur, such as 30 February.  dateutil
-  could search for occurrences of these for seconds, or forever.  Expanding
-  other rules can still take long, or never end (#133).
+* The exceptions are defined in `vobject.errors`, and are more specific.
+  They're also in `vobject` itself, as in `except vobject.ParseError`.
+  Importing them from `vobject.base` still works, and so does catching
+  `ParseError` or `VObjectError`.
+  * `InvalidValueError`, a `ParseError`, is for one property's value that can't
+    be read, and `UnsupportedError`, also a `ParseError`, for data that vobject
+    refuses, such as a VTIMEZONE with a `FREQ=SECONDLY` rule.
+  * `SerializationError` is for an object that can't be written.
+    `NativeValueError`, for a Python value that can't be, is one of these.
+  * `RecurrenceError` is for a recurrence rule that `getrruleset()` refuses.
+    It's also a `ValueError`.
+  * `ValidateError` is now called `ValidationError`, and `NativeError` is called
+    `NativeValueError`.  The old names still work, but are deprecated.
+  * Each has a `code` for its kind of problem, such as `invalid-date`, and the
+    `property_name`, if they're known.  `vobject.errors` lists the codes.
+  * Messages say which value is wrong, instead of `In transformToNative,
+    unhandled exception`, and give the line number of a problem in a VTIMEZONE.
+    The original exception is the new one's `__cause__`.
+  * Errors that used to be of other types are now one of these: `getrruleset()`
+    raises `RecurrenceError` for any RRULE, EXRULE, RDATE or EXDATE it can't
+    expand, and writing a value of an unsuitable Python type, such as
+    `card.note.value = 5`, raises `NativeValueError`.  Writing an empty VTIMEZONE
+    raises `ValidationError`, not `AttributeError`.
+  * A property with a group where it can't have one, such as `item1.SUMMARY` in
+    a VEVENT, raises `ValidationError`, and `validate()` returns False for it
+    unless `raiseException` is set.
+  * A missing or repeated property, and a wrong `PROFILE`, have a line number.
+  * Mistakes in the calling code raise `TypeError` or `AttributeError` instead of
+    `VObjectError`: setting `x_paramlist` or `x_list` to something that isn't a
+    list, deleting the `_paramlist` of a parameter without a value, and
+    instantiating a `Behavior`.
+* `validate()` can be called without arguments on a VEVENT, VTODO, VTIMEZONE,
+  VALARM, VAVAILABILITY or AVAILABLE, instead of raising `TypeError`.
+* `getrruleset()` raises `RecurrenceError` for a rule with an `INTERVAL`
+  below 1, or whose `BYMONTH` and `BYMONTHDAY` never occur, such as
+  30 February.  dateutil could search for occurrences of these for seconds,
+  or forever.  Expanding other rules can still take long, or never end (#133).
 * iCalendar time zones (#154, #155):
   * A TZID with no matching VTIMEZONE is looked up with the standard
     library's `zoneinfo` instead of pytz, so such values get `ZoneInfo`
@@ -484,9 +554,18 @@ More Details
   `datetime.timezone.utc`, pytz's `utc` and `ZoneInfo("Etc/UTC")`, and
   those read with `TZID=Etc/UTC`.  Only dateutil's `tzutc()`
   was recognized, so such events were left unchanged.
+* A TZID is no longer written on a value it can't apply to.  Values read
+  with `TZID=Etc/UTC` or `TZID=UTC`, or changed to UTC in code, were written
+  as `DTSTART;TZID=Etc/UTC:20260201T100000Z`; they're now written without
+  the TZID, as RFC 5545 requires.  Values changed to a date lose it too.
+  An RDATE or EXDATE changed to another time zone gets that zone's
+  VTIMEZONE.
 * `change_tz` with an unknown time zone name, such as a misspelled
   `Europe/Berln`, now exits with an error.  It used to convert the events
   to the computer's local time zone.
+* Dates in EXDATE and RDATE are read without `VALUE=DATE`, as in
+  `EXDATE:20260202`, instead of raising `ParseError`.  DTSTART and the other
+  single dates already were.  `validate=True` still rejects them.
 * With `ignoreUnreadable=True`, the text of a skipped line is no longer
   logged at ERROR level, as it may be personal data.  Only the line number
   is; the text, cut to 100 characters, is logged at DEBUG (#265).

@@ -13,15 +13,15 @@ from .base import (
     ByteSink,
     Component,
     ContentLine,
-    ValidateError,
-    VObjectError,
     backslashEscape,
     basestring,
     isTextValue,
     registerBehavior,
     str_,
     strictReading,
+    unwritableValue,
 )
+from .errors import SerializationError, ValidationError
 from .icalendar import MultiTextBehavior, stringToTextValues
 from .values import ClientPidMap, DateAndOrTime, Gender, Geo, LanguageTag, Timestamp, Uri, UtcOffset
 
@@ -276,7 +276,7 @@ def isUtf8OrAscii(charset):
     """Return True if charset names UTF-8 or ASCII (any spelling)."""
     try:
         return codecs.lookup(charset).name in ("utf-8", "ascii")
-    except LookupError:
+    except (LookupError, ValueError):
         return False
 
 
@@ -310,7 +310,12 @@ class VCardTextBehavior(behavior.Behavior):
                     line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
                 except ValueError as exc:  # binascii.Error
                     if strictReading.get():
-                        raise ValidateError(f"{line.name}: invalid base64", line.lineNumber) from exc
+                        raise ValidationError(
+                            f"{line.name}: invalid base64",
+                            line.lineNumber,
+                            code="invalid-encoding",
+                            property_name=line.name,
+                        ) from exc
                     # Keep it encoded, so it's written back as it was read.
                     logger.warning("%s at line %s: invalid base64, kept as read", line.name, line.lineNumber)
                     return
@@ -318,7 +323,7 @@ class VCardTextBehavior(behavior.Behavior):
                 if charset and not cls.isBinary:
                     try:
                         line.value = line.value.decode(charset)
-                    except (LookupError, UnicodeDecodeError) as ex:
+                    except (LookupError, ValueError) as ex:
                         logger.warning("Keeping %s as bytes: can't decode it as %s: %s", line.name, charset, ex)
             elif isTextValue(line):
                 line.value = stringToTextValues(line.value, listSeparator=None)[0]
@@ -333,7 +338,16 @@ class VCardTextBehavior(behavior.Behavior):
             if encodings.transferEncoding(line) == encodings.BASE64:
                 value = line.value
                 if not isinstance(value, bytes):
-                    value = value.encode(getattr(line, "charset_param", None) or "utf-8")
+                    charset = getattr(line, "charset_param", None) or "utf-8"
+                    try:
+                        value = value.encode(charset)
+                    except (LookupError, ValueError) as ex:
+                        raise SerializationError(
+                            f"Can't encode {line.name} as {charset}: {ex}",
+                            line.lineNumber,
+                            code="invalid-charset",
+                            property_name=line.name,
+                        ) from ex
                 line.value = encodings.encodeTransfer(value, encodings.BASE64)
             elif isTextValue(line):
                 line.value = escapeText(line, line.value)
@@ -524,7 +538,7 @@ class VCard3_0(VCardBehavior):
         property; for TZ, a timedelta or fixed-offset datetime.timezone (a
         UTC offset) or a zoneinfo.ZoneInfo (its name, as RFC 6350 prefers).
         value_type is the VALUE parameter the line then needs, or None.
-        Raises VObjectError for a value the property's type can't hold.
+        Raises SerializationError for a value the property's type can't hold.
         """
         value = line.value
         kind = cls.valueType(line)
@@ -546,9 +560,12 @@ class VCard3_0(VCardBehavior):
         is_datetime = isinstance(value, datetime.datetime)
         is_time = isinstance(value, datetime.time)
         if (kind == "timestamp" and not is_datetime) or (is_time and (cls.extendedDateForm or kind == "date")):
-            raise VObjectError(
+            raise SerializationError(
                 f"{line.name} in vCard {cls.versionString} can't be a {type(value).__name__}: "
-                f"its value type is {kind}"
+                f"its value type is {kind}",
+                line.lineNumber,
+                code="invalid-date",
+                property_name=line.name,
             )
         if not cls.extendedDateForm:
             return str(DateAndOrTime.from_python(value))
@@ -560,12 +577,27 @@ class VCard3_0(VCardBehavior):
     @classmethod
     def _zoneNameText(cls, line, value):
         if cls.tzNameValue is False:
-            raise VObjectError(f"TZ in vCard {cls.versionString} is a UTC offset: it can't be a time zone name")
+            raise SerializationError(
+                f"TZ in vCard {cls.versionString} is a UTC offset: it can't be a time zone name",
+                line.lineNumber,
+                code="invalid-value",
+                property_name=line.name,
+            )
         if value.key is None:
-            raise VObjectError("TZ can't be a ZoneInfo without a key (one made with ZoneInfo.from_file())")
+            raise SerializationError(
+                "TZ can't be a ZoneInfo without a key (one made with ZoneInfo.from_file())",
+                line.lineNumber,
+                code="invalid-value",
+                property_name=line.name,
+            )
         values = line.params.get("VALUE")
         if values and str(values[0]).lower() != "text":
-            raise VObjectError(f"TZ;VALUE={values[0]} can't be a time zone name")
+            raise SerializationError(
+                f"TZ;VALUE={values[0]} can't be a time zone name",
+                line.lineNumber,
+                code="invalid-value",
+                property_name=line.name,
+            )
         return value.key, None if values else cls.tzNameValue
 
     @classmethod
@@ -582,7 +614,10 @@ class VCard3_0(VCardBehavior):
             return None
         saved = []
         for line in obj.lines():
-            native = cls.nativeValueText(line)
+            try:
+                native = cls.nativeValueText(line)
+            except ValueError as e:
+                raise unwritableValue(line, e) from e
             if native is not None:
                 text, value_type = native
                 saved.append((line, line.value, line.params))
@@ -638,12 +673,14 @@ class VCard3_0(VCardBehavior):
         have no more components than the version allows.
         """
         if isinstance(obj, Component):
-            for severity, _code, message, line in cls.cardProblems(obj):
+            for severity, code, message, line in cls.cardProblems(obj):
                 if severity == "warning":
                     logger.warning("%s", message)
                     continue
                 if raiseException:
-                    raise ValidateError(message, getattr(line, "lineNumber", None))
+                    raise ValidationError(
+                        message, getattr(line, "lineNumber", None), code=code, property_name=getattr(line, "name", None)
+                    )
                 return False
         return super().validate(obj, raiseException, complainUnrecognized)
 
@@ -682,8 +719,13 @@ class VCard3_0(VCardBehavior):
 
     @staticmethod
     def preferenceOf(line):
-        """1 if the line has TYPE=pref, else None (internal, for later steps)."""
-        return _preferenceOf(_typeValues(line))
+        """
+        1 if the line has TYPE=pref, else None (internal).
+
+        So does a bare PREF: RFC 2739 writes CALURI;PREF:..., and some
+        programs write other properties like that too.
+        """
+        return _preferenceOf(_typeValues(line) | {param.lower() for param in line.singletonparams})
 
     @classmethod
     def conform(cls, obj, transfer_encoding="8bit", output="str", charset=None):
@@ -919,10 +961,12 @@ class VCard2_1(VCard3_0):
             output = "bytes" if isinstance(buf, ByteSink) else "str"
             for line in obj.lines():
                 if cls.neededEncoding(line, "8bit", output) == encodings.QUOTED_PRINTABLE:
-                    raise VObjectError(
+                    raise SerializationError(
                         f"{line.name} can't be written as it is in vCard 2.1: it needs "
                         "ENCODING=QUOTED-PRINTABLE; serialize with conform=True to add it",
                         line.lineNumber,
+                        code="needs-quoted-printable",
+                        property_name=line.name,
                     )
         return super().serialize(obj, buf, lineLength, validate, *args, **kwargs)
 
@@ -1161,10 +1205,11 @@ class VCard4_0(VCard3_0):
         for line in obj.lines():
             name = line.name.upper()
             if name in cls.singleProperties:
-                seen.setdefault(name, set()).add(cls.cardinalityKey(line))
-        for name, keys in seen.items():
-            if len(keys) > 1:
-                yield "error", "too-many", f"A vCard 4.0 card can have at most one {name}", None
+                seen.setdefault(name, {}).setdefault(cls.cardinalityKey(line), line)
+        for name, lines in seen.items():
+            if len(lines) > 1:
+                extra = list(lines.values())[1]
+                yield "error", "too-many", f"A vCard 4.0 card can have at most one {name}", extra
         kinds = [str(line.value).lower() for line in obj.contents.get("kind", [])]
         if "member" in obj.contents and "group" not in kinds:
             yield (
@@ -1184,7 +1229,7 @@ class VCard4_0(VCard3_0):
         yield from super().lineProblems(line)
         for pref in line.params.get("PREF", []):
             if not (str(pref).isdigit() and 1 <= int(pref) <= 100):
-                yield "error", "bad-pref", f"{line.name}'s PREF must be an integer from 1 to 100, not {pref!r}", line
+                yield "error", "invalid-pref", f"{line.name}'s PREF must be an integer from 1 to 100, not {pref!r}", line
         value = line.value
         kind = cls.valueType(line)
         if type(value) is str and value and kind in _TYPED_VALUE_TYPES:  # pylint: disable=unidiomatic-typecheck
@@ -1325,8 +1370,21 @@ class Photo(VCardBinaryBehavior):
 registerBehavior(Photo)
 
 
+def dropEmptyEnd(values):
+    """
+    Return values without the empty strings at its end, but keep the first.
+
+    In a structured value they say nothing: "ORG:Acme;" has no unit, and the
+    given name in "N:Doe;Jo,;;;" is just "Jo".
+    """
+    end = len(values)
+    while end > 1 and values[end - 1] == "":
+        end -= 1
+    return values[:end]
+
+
 def toListOrString(string):
-    stringList = stringToTextValues(string)
+    stringList = dropEmptyEnd(stringToTextValues(string))
     if len(stringList) == 1:
         return stringList[0]
     else:
@@ -1337,7 +1395,8 @@ def splitFields(string):
     """
     Return a list of strings or lists from a Name or Address.
     """
-    return [toListOrString(i) for i in stringToTextValues(string, listSeparator=";", charList=";")]
+    fields = dropEmptyEnd(stringToTextValues(string, listSeparator=";", charList=";"))
+    return [toListOrString(field) for field in fields]
 
 
 def splitComponents(string):
@@ -1347,10 +1406,8 @@ def splitComponents(string):
     For ORG (in every version) and vCard 2.1's N and ADR, whose components
     aren't lists.
     """
-    return [
-        stringToTextValues(i, listSeparator=None)[0]
-        for i in stringToTextValues(string, listSeparator=";", charList=";")
-    ]
+    components = dropEmptyEnd(stringToTextValues(string, listSeparator=";", charList=";"))
+    return [stringToTextValues(component, listSeparator=None)[0] for component in components]
 
 
 def toList(stringOrList):
@@ -1515,7 +1572,9 @@ class OrgBehavior(VCardBehavior):
         if not obj.isNative:
             return obj
         obj.isNative = False
-        obj.value = serializeFields(obj.value, escape=lambda v: escapeText(obj, v, compound=True))
+        # a single string is one component, not a list of its characters
+        value = [obj.value] if isinstance(obj.value, str) else obj.value
+        obj.value = serializeFields(value, escape=lambda v: escapeText(obj, v, compound=True))
         return obj
 
 

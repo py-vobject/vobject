@@ -9,10 +9,24 @@ import copy
 import io
 import logging
 import re
-import sys
 
 from . import encodings
+from .deprecation import deprecated_names
+
+# These are also part of this module's API: existing code imports them from here
+from .errors import (  # noqa: F401  # pylint: disable=unused-import
+    InvalidValueError,
+    NativeValueError,
+    ParseError,
+    RecurrenceError,
+    SerializationError,
+    UnsupportedError,
+    ValidationError,
+    VObjectError,
+)
 from .linebuffer import LogicalLineBuffer
+
+__getattr__ = deprecated_names(__name__, {"NativeError": NativeValueError, "ValidateError": ValidationError})
 
 # Removed python 2 compatibility code : flake8 fixes
 basestring = (str, bytes)
@@ -106,7 +120,13 @@ class VBase:
 
     def validate(self, *args, **kwds):
         """Call the behavior's validate method, or return True."""
-        return self.behavior.validate(self, *args, **kwds) if self.behavior else True
+        if not self.behavior:
+            return True
+        try:
+            return self.behavior.validate(self, *args, **kwds)
+        except VObjectError as e:
+            e.locate(self)
+            raise
 
     def getChildren(self):
         """Return an iterable containing the contents of the object."""
@@ -162,19 +182,10 @@ class VBase:
             try:
                 return self.behavior.transformToNative(self)
             except Exception as e:
-                # wrap errors in transformation in a ParseError
-                lineNumber = getattr(self, "lineNumber", None)
-
                 if isinstance(e, ParseError):
-                    if lineNumber is not None:
-                        e.lineNumber = lineNumber
+                    e.locate(self)
                     raise
-
-                msg = (
-                    f"In transformToNative, unhandled exception on line {lineNumber}: {sys.exc_info()[0]}:"
-                    f" {sys.exc_info()[1]} ({self_orig})"
-                )
-                raise ParseError(msg, lineNumber)
+                raise unreadableValue(self_orig, e, self.behavior.invalidValueCode) from e
 
     def transformFromNative(self):
         """
@@ -190,21 +201,19 @@ class VBase:
         should return a new object, not self after modifications.
         """
         if self.isNative and self.behavior and self.behavior.hasNative:
+            value_type = type(getattr(self, "value", self)).__name__
             try:
                 return self.behavior.transformFromNative(self)
             except Exception as e:
-                # wrap errors in transformation in a NativeError
-                lineNumber = getattr(self, "lineNumber", None)
-                if isinstance(e, NativeError):
-                    if lineNumber is not None:
-                        e.lineNumber = lineNumber
+                if isinstance(e, NativeValueError):
+                    e.locate(self)
                     raise
-
-                msg = (
-                    f"In transformFromNative, unhandled exception on line {lineNumber} {sys.exc_info()[0]}:"
-                    f" {sys.exc_info()[1]}"
-                )
-                raise NativeError(msg, lineNumber)
+                raise NativeValueError(
+                    f"{self.name}: can't write a value of type {value_type} ({type(e).__name__}: {e})",
+                    getattr(self, "lineNumber", None),
+                    code=getattr(e, "code", self.behavior.invalidValueCode),
+                    property_name=self.name,
+                ) from e
         else:
             return self
 
@@ -242,7 +251,7 @@ class VBase:
         vCard 3.0 cards and for vCard 2.1 values without a CHARSET, instead
         of UTF-8.  It must be ASCII-compatible (ValueError otherwise), and
         doesn't apply to vCard 4.0 or iCalendar, which are UTF-8: there it's
-        ignored, or raises ValueError when validate is True.
+        ignored, or raises ValidationError when validate is True.
 
         Use self.behavior.serialize if behavior exists.
 
@@ -402,8 +411,8 @@ def objectCharset(behavior, charset, validate):
     """
     Return the object charset to use for serializing with behavior: charset
     if it applies (vCard 2.1 or 3.0), else None.  Raises ValueError for a
-    charset that isn't ASCII-compatible, or, when validate is True, one
-    given for an object it doesn't apply to.
+    charset that isn't ASCII-compatible, and ValidationError, when validate is
+    True, for one given for an object it doesn't apply to.
     """
     if charset is None:
         return None
@@ -411,7 +420,12 @@ def objectCharset(behavior, charset, validate):
     if charsetAppliesTo(getattr(behavior, "name", ""), getattr(behavior, "versionString", None)):
         return charset
     if validate:
-        raise ValueError(f"charset= doesn't apply to {getattr(behavior, 'name', 'this object')}, which is UTF-8")
+        name = getattr(behavior, "name", None)
+        raise ValidationError(
+            f"charset= doesn't apply to {name or 'this object'}, which is UTF-8",
+            code="charset-not-allowed",
+            property_name=name,
+        )
     return None
 
 
@@ -552,11 +566,15 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
                 self.params[stripped_name] = [value]
         elif name.endswith("_paramlist"):
             if value is None:
-                raise VObjectError("Cannot set standalone parameter using _paramlist suffix")
+                raise TypeError(
+                    f"{name} must be a list, not None; use {name[:-4]} = None for a parameter without a value"
+                )
             if type(value) is list:
                 self.params[toVName(name, 10, True)] = value
             else:
-                raise VObjectError("Parameter list set to a non-list")
+                raise TypeError(
+                    f"{name} must be a list, not {type(value).__name__}; use {name[:-4]} to set a single value"
+                )
         else:
             prop = getattr(self.__class__, name, None)
             if isinstance(prop, property):
@@ -577,7 +595,7 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
         elif name.endswith("_paramlist"):
             stripped_name = toVName(name, 10, True)
             if stripped_name in self.singletonparams:
-                raise VObjectError("Cannot delete standalone parameter using _paramlist suffix")
+                raise AttributeError(f"{stripped_name} has no values; use {name[:-4]} to delete it")
             try:
                 del self.params[stripped_name]
             except KeyError:
@@ -643,6 +661,8 @@ class Component(VBase):
     def __init__(self, name=None, *args, **kwds):
         super().__init__(*args, **kwds)
         self.contents = {}
+        # Of its BEGIN line, if it was read
+        self.lineNumber = None
         if name:
             self.name = name.upper()
             self.useBegin = True
@@ -672,6 +692,7 @@ class Component(VBase):
 
         self.name = copyit.name
         self.useBegin = copyit.useBegin
+        self.lineNumber = copyit.lineNumber
 
     def setProfile(self, name):
         """
@@ -682,7 +703,11 @@ class Component(VBase):
         if self.name or self.useBegin:
             if self.name == name:
                 return
-            raise VObjectError("This component already has a PROFILE or uses BEGIN.")
+            raise ParseError(
+                f"PROFILE is {name!r:.80}, but this component already has a PROFILE or uses BEGIN: it's a {self.name}",
+                code="invalid-profile",
+                property_name="PROFILE",
+            )
         self.name = name.upper()
 
     def __getattr__(self, name):
@@ -699,10 +724,25 @@ class Component(VBase):
         try:
             if name.endswith("_list"):
                 return self.contents[toVName(name, 5)]
-            else:
-                return self.contents[toVName(name)][0]
+            children = self.contents[toVName(name)]
         except KeyError:
             raise AttributeError(name)
+
+        return self._preferredChild(children)
+
+    def _preferredChild(self, children):
+        """
+        Return the most preferred of children, which all have the same name.
+
+        That's the first one, unless this is a vCard and a later one has a
+        higher preference.
+        """
+        if len(children) > 1:
+            preference = getattr(self.behavior, "preferenceOf", None)
+            if preference and all(isinstance(child, ContentLine) for child in children):
+                # vCard ranks run from 1 to 100. Keep the first line on ties.
+                return min(children, key=lambda line: preference(line) or 101)
+        return children[0]
 
     normal_attributes = ["contents", "name", "behavior", "parentBehavior", "group"]
 
@@ -719,7 +759,9 @@ class Component(VBase):
                     name = name[:-5]
                 self.contents[toVName(name)] = value
             elif name.endswith("_list"):
-                raise VObjectError("Component list set to a non-list")
+                raise TypeError(
+                    f"{name} must be a list, not {type(value).__name__}; set {name[:-5]} to replace it with one value"
+                )
             else:
                 self.contents[toVName(name)] = [value]
         else:
@@ -741,15 +783,20 @@ class Component(VBase):
         except KeyError:
             raise AttributeError(name)
 
-    def getChildValue(self, childName, default=None, childNumber=0):
+    def getChildValue(self, childName, default=None, childNumber=None):
         """
-        Return a child's value (the first, by default), or None.
+        Return a child's value, or default if there's no such child.
+
+        By default it's the same child as the attribute's, as in card.tel: the
+        preferred one in a vCard, and the first one otherwise.  childNumber
+        counts from the first, 0, whatever the preferences.
         """
-        child = self.contents.get(toVName(childName))
-        if child is None:
+        children = self.contents.get(toVName(childName))
+        if children is None:
             return default
-        else:
-            return child[childNumber].value
+        if childNumber is None:
+            return self._preferredChild(children).value
+        return children[childNumber].value
 
     def add(self, objOrName, group=None):
         """
@@ -878,31 +925,35 @@ class Component(VBase):
                 line.prettyPrint(level + 1, tabwidth)
 
 
-class VObjectError(Exception):
-    def __init__(self, msg, lineNumber=None):
-        self.msg = msg
-        if lineNumber is not None:
-            self.lineNumber = lineNumber
-
-    def __str__(self):
-        if hasattr(self, "lineNumber"):
-            return f"At line {self.lineNumber}: {self.msg}"
-        else:
-            return repr(self.msg)
-
-
-class ParseError(VObjectError):
-    def __init__(self, msg, line_number=None, *, inputs=None):
-        super().__init__(msg, line_number)
-        self.inputs = inputs
+def valueProblem(obj, cause):
+    """Say what's wrong with a property's value, or a component, that made cause be raised."""
+    if isinstance(obj, ContentLine):
+        msg = f"{obj.name}: invalid value {obj.value!r:.80}"
+    else:
+        msg = f"{obj.name}: can't be read"
+    if isinstance(cause, VObjectError):
+        return f"{msg}: {cause.msg}"
+    if isinstance(cause, ValueError):
+        return f"{msg}: {cause}"
+    # Not one of the usual problems, so its type may matter
+    return f"{msg}: {type(cause).__name__}: {cause}"
 
 
-class ValidateError(VObjectError):
-    pass
+def unwritableValue(line, cause=None):
+    """Return the NativeValueError to raise because line's Python value has an unsuitable type, or made cause be raised."""
+    msg = f"{line.name}: can't write {line.value!r:.80}, a value of type {type(line.value).__name__}"
+    if isinstance(line.value, bytes):
+        msg += ", unless ENCODING says how"
+    if isinstance(cause, ValueError):
+        msg += f": {cause}"
+    return NativeValueError(msg, line.lineNumber, code="invalid-value", property_name=line.name)
 
 
-class NativeError(VObjectError):
-    pass
+def unreadableValue(obj, cause, code="invalid-value"):
+    """Return the InvalidValueError to raise because reading obj made cause be raised."""
+    return InvalidValueError(
+        valueProblem(obj, cause), getattr(obj, "lineNumber", None), code=code, property_name=obj.name
+    )
 
 
 # --------- Parsing functions and parseLine regular expressions ----------------
@@ -985,7 +1036,7 @@ def parseLine(line, lineNumber=None):
     """
     match = line_re.match(line)
     if match is None:
-        raise ParseError(f"Failed to parse line: {line}", lineNumber)
+        raise ParseError(f"Failed to parse line: {line}", lineNumber, code="invalid-line")
     # Underscores are replaced with dash to work around Lotus Notes
     return (
         match.group("name").replace("_", "-"),
@@ -1134,7 +1185,7 @@ def bufferToContentLine(buffer, n, from_str):
     end = buffer.header_end
     if end is None:
         text = raw.decode("utf-8", "surrogateescape") if from_str else decodeHeader(raw)
-        raise ParseError(f"Failed to parse line: {text}", n)
+        raise ParseError(f"Failed to parse line: {text}", n, code="invalid-line")
     header = raw[:end]
     header_text = header.decode("utf-8", "surrogateescape") if from_str else decodeHeader(header)
     name, params, _value, group = parseLine(header_text + ":", n)
@@ -1198,9 +1249,9 @@ def dquoteEscape(param):
     (without RFC 6868's escapes; see caretEncode()), so either raises.
     """
     if param.find('"') >= 0:
-        raise VObjectError("Double quotes aren't allowed in parameter values.")
+        raise SerializationError("Double quotes aren't allowed in parameter values.", code="invalid-parameter")
     if "\n" in param or "\r" in param:
-        raise VObjectError("Line breaks aren't allowed in parameter values.")
+        raise SerializationError("Line breaks aren't allowed in parameter values.", code="invalid-parameter")
     for char in ",;:":
         if param.find(char) >= 0:
             return '"' + param + '"'
@@ -1270,17 +1321,23 @@ def foldBytes(outbuf, parts, lineLength=75, line=None):
     parts is a list of (text, charset): e.g. the header in UTF-8 and the
     value in its CHARSET.  Folding counts each character's octets in its own
     charset and only falls between characters, so a multi-byte character
-    is never split.  A character a charset can't encode raises VObjectError.
+    is never split.  A character a charset can't encode raises
+    SerializationError.
     """
     pieces = []
     total = 0
     for text, charset in parts:
         try:
             data = text.encode(charset)
-        except (LookupError, UnicodeEncodeError) as ex:
+        except (LookupError, ValueError) as ex:
             name = line.name if line is not None else "line"
             number = line.lineNumber if line is not None else None
-            raise VObjectError(f"Can't encode {name} as {charset}: {ex}", number) from ex
+            raise SerializationError(
+                f"Can't encode {name} as {charset}: {ex}",
+                number,
+                code="invalid-charset",
+                property_name=line.name if line is not None else None,
+            ) from ex
         pieces.append((text, charset, data))
         total += len(data)
     if total < lineLength:
@@ -1328,9 +1385,11 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
     outbuf = buf or io.StringIO()
 
     def headerToken(value, kind="name"):
-        """value, if it's a valid name for the header; else raise VObjectError."""
+        """value, if it's a valid name for the header; else raise SerializationError."""
         if not isinstance(value, str) or re.fullmatch(P_NAME, value) is None:
-            raise VObjectError(f"invalid {kind} {value!r}: use only letters, digits, '-', and '_'")
+            raise SerializationError(
+                f"invalid {kind} {value!r}: use only letters, digits, '-', and '_'", code="invalid-name"
+            )
         return value
 
     if isinstance(obj, Component):
@@ -1352,7 +1411,10 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
             obj.encoded = False
         startedEncoded = obj.encoded
         if obj.behavior and not startedEncoded:
-            obj.behavior.encode(obj)
+            try:
+                obj.behavior.encode(obj)
+            except (AttributeError, TypeError, ValueError) as e:
+                raise unwritableValue(obj, e) from e
 
         s = io.StringIO()
 
@@ -1390,7 +1452,12 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
             elif binary:
                 value = obj.value
                 if isinstance(value, str) and ("\n" in value or "\r" in value):
-                    raise VObjectError(f"{obj.name} has a line break that can't be written", obj.lineNumber)
+                    raise SerializationError(
+                        f"{obj.name} has a line break that can't be written",
+                        obj.lineNumber,
+                        code="line-break-not-allowed",
+                        property_name=obj.name,
+                    )
                 # Base64 is ASCII; other values are written in their CHARSET.
                 charset = "ascii" if transfer is not None else obj.params.get("CHARSET", [default_charset])[0]
                 foldBytes(outbuf, [(s.getvalue(), "utf-8"), (str(value), charset)], lineLength, obj)
@@ -1398,7 +1465,12 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
                 if isinstance(obj.value, str) and ("\n" in obj.value or "\r" in obj.value):
                     # A raw line break would end the line early, so the rest
                     # of the value would be read as new properties.
-                    raise VObjectError(f"{obj.name} has a line break that can't be written", obj.lineNumber)
+                    raise SerializationError(
+                        f"{obj.name} has a line break that can't be written",
+                        obj.lineNumber,
+                        code="line-break-not-allowed",
+                        property_name=obj.name,
+                    )
                 try:
                     s.write(f"{obj.value}")
                 except (UnicodeDecodeError, UnicodeEncodeError):
@@ -1508,7 +1580,7 @@ def readComponents(
     input: it's used for vCard 3.0 cards, and for vCard 2.1 values without
     their own CHARSET, before UTF-8.  It must be ASCII-compatible
     (ValueError otherwise).  For vCard 4.0 and iCalendar, which are UTF-8,
-    it's ignored, or raises ValueError when validate is True.  It's ignored
+    it's ignored, or raises ValidationError when validate is True.  It's ignored
     for str input, which is already text.
     """
     if charset is not None:
@@ -1522,7 +1594,12 @@ def readComponents(
             if charsetAppliesTo(component.name, version):
                 object_charset = charset
             elif validate:
-                raise ValueError(f"charset= doesn't apply to {component.name} {version or ''}, which is UTF-8")
+                raise ValidationError(
+                    " ".join(filter(None, ["charset= doesn't apply to", component.name, version])) + ", which is UTF-8",
+                    component.lineNumber,
+                    code="charset-not-allowed",
+                    property_name=component.name,
+                )
         encodings.decodeComponent(component, from_str, fallback_charsets, strict=validate, charset=object_charset)
 
     try:  # pylint: disable=too-many-nested-blocks
@@ -1545,15 +1622,29 @@ def readComponents(
                 stack.modifyTop(vline)
             elif vline.name == "BEGIN":
                 if len(stack) >= max_nesting:
-                    raise ParseError(f"Component nesting depth exceeds requested maximum of {max_nesting} levels", n)
-                stack.push(Component(vline.value, group=vline.group))
+                    raise UnsupportedError(
+                        f"Component nesting depth exceeds requested maximum of {max_nesting} levels",
+                        n,
+                        code="nested-too-deeply",
+                    )
+                component = Component(vline.value, group=vline.group)
+                component.lineNumber = n
+                stack.push(component)
             elif vline.name == "PROFILE":
                 if not stack.top():
                     stack.push(Component())
-                stack.top().setProfile(vline.value)
+                try:
+                    stack.top().setProfile(vline.value)
+                except ParseError as e:
+                    e.locate(vline)
+                    raise
             elif vline.name == "END":
                 if len(stack) == 0:
-                    raise ParseError(f"Attempted to end the {vline.value} component but it was never opened", n)
+                    raise ParseError(
+                        f"Attempted to end the {vline.value} component but it was never opened",
+                        n,
+                        code="unopened-component",
+                    )
 
                 if vline.value.upper() == stack.topName():  # START matches END
                     if len(stack) == 1:
@@ -1580,14 +1671,14 @@ def readComponents(
                     else:
                         stack.modifyTop(stack.pop())
                 else:
-                    raise ParseError(f"{stack.topName()} component wasn't closed", n)
+                    raise ParseError(f"{stack.topName()} component wasn't closed", n, code="unclosed-component")
             else:
                 stack.modifyTop(vline)  # not a START or END line
         if stack.top():
             if stack.topName() is None:
                 logger.warning("Top level component was never named")
             elif stack.top().useBegin:
-                raise ParseError(f"Component {stack.topName()} was never closed", n)
+                raise ParseError(f"Component {stack.topName()} was never closed", n, code="unclosed-component")
             component = stack.pop()
             decode(component)
             yield component
@@ -1618,7 +1709,7 @@ def readOne(
     except StopIteration:
         # An empty (or whitespace-only) stream yields no components; report it
         # as a parse error instead of letting a bare StopIteration escape.
-        raise ParseError("No components in stream")
+        raise ParseError("No components in stream", code="no-components")
 
 
 # --------------------------- version registry ---------------------------------
@@ -1669,7 +1760,7 @@ def newFromBehavior(name, id_=None):
     name = name.upper()
     behavior = getBehavior(name, id_)
     if behavior is None:
-        raise VObjectError(f"No behavior found named {name}")
+        raise VObjectError(f"unknown component or property name {name!r:.80}", code="unknown-behavior")
     if behavior.isComponent:
         obj = Component(name)
     else:

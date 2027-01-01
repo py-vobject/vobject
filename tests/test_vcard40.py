@@ -3,7 +3,7 @@
 import pytest
 
 import vobject
-from vobject.base import ValidateError
+from vobject.base import ValidationError
 from vobject.vcard import VCard2_1, VCard3_0, VCard4_0
 
 
@@ -107,13 +107,13 @@ def test_altid_alternatives_count_once(lines):
     ],
 )
 def test_two_logical_n_is_invalid(lines):
-    with pytest.raises(ValidateError, match="more than 1 N"):
+    with pytest.raises(ValidationError, match="more than 1 N"):
         _card(*lines).validate(raiseException=True)
 
 
 def test_altid_ignored_before_4_0():
     card = _card("N;ALTID=1:Smith;John;;;", "N;ALTID=1:Doe;Jane;;;", version="3.0")
-    with pytest.raises(ValidateError, match="more than 1 N"):
+    with pytest.raises(ValidationError, match="more than 1 N"):
         card.validate(raiseException=True)
 
 
@@ -139,6 +139,7 @@ def test_bare_altid_is_empty():
         (VCard2_1, "TEL;TYPE=WORK:+1", {"work"}, None),
         (VCard3_0, "TEL;TYPE=work,pref,voice:+1", {"work", "pref", "voice"}, 1),
         (VCard3_0, "TEL;TYPE=WORK;TYPE=voice:+1", {"work", "voice"}, None),
+        (VCard3_0, "TEL;TYPE=work;PREF:+1", {"work"}, 1),
         (VCard4_0, "TEL;TYPE=work,voice;PREF=1:tel:+1", {"work", "voice"}, 1),
         (VCard4_0, "TEL;TYPE=work;PREF=50:tel:+1", {"work"}, 50),
         (VCard4_0, "TEL;TYPE=work;PREF=500:tel:+1", {"work"}, None),
@@ -148,6 +149,70 @@ def test_types_and_preference(behavior, line, types, preference):
     card = _card(line, version=behavior.versionString)
     assert behavior.typesOf(card.tel) == types
     assert behavior.preferenceOf(card.tel) == preference
+
+
+def test_preferred_address_preserves_list_order():
+    card = _card("ADR;PREF=2:;;First;;;;", "ADR;PREF=1:;;Second;;;;")
+    assert card.adr.value.street == "Second"
+    assert [line.value.street for line in card.adr_list] == ["First", "Second"]
+    card.adr_list[1].params["PREF"] = ["3"]
+    assert card.adr is card.adr_list[0]
+
+
+@pytest.mark.parametrize(
+    "version, first, second, index",
+    [
+        ("4.0", "", ";PREF=100", 1),
+        ("4.0", ";PREF=2", ";PREF=2", 0),
+        ("4.0", "", ";PREF=101", 0),
+        ("3.0", "", ";TYPE=work,pref", 1),
+    ],
+)
+def test_preferred_email(version, first, second, index):
+    card = _card(f"EMAIL{first}:a@example.org", f"EMAIL{second}:b@example.org", version=version)
+    assert card.email is card.email_list[index]
+
+
+PREFERENCES = {"2.1": (";PREF",), "3.0": (";TYPE=pref", ";PREF"), "4.0": (";PREF=1", ";PREF=100")}
+
+
+@pytest.mark.parametrize("version, preference", [(v, p) for v, found in PREFERENCES.items() for p in found])
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("ADR", ";;{} Street;;;;"),
+        ("CALADRURI", "mailto:{}@example.org"),
+        ("CALURI", "http://example.org/{}"),
+        ("CAPURI", "http://example.org/{}"),
+        ("CATEGORIES", "{}"),
+        ("EMAIL", "{}@example.org"),
+        ("FBURL", "http://example.org/{}"),
+        ("IMPP", "im:{}"),
+        ("NOTE", "{}"),
+        ("ORG", "{};Sales"),
+        ("PHOTO", "http://example.org/{}"),
+        ("RELATED", "urn:uuid:{}"),
+        ("TEL", "{}"),
+        ("X-OTHER", "{}"),
+    ],
+)
+def test_preferred_property(version, preference, name, value):
+    """Any property can have a preference, and every way of reading one value agrees."""
+    card = _card(f"{name}:{value.format(1)}", f"{name}{preference}:{value.format(2)}", version=version)
+    attribute = name.lower().replace("-", "_")
+    first, second = getattr(card, f"{attribute}_list")
+    assert getattr(card, attribute) is second
+    assert card.getChildValue(attribute) == second.value
+    assert card.getChildValue(attribute, childNumber=0) == first.value
+    assert card.getChildValue(attribute, childNumber=1) == second.value
+
+
+def test_calendars_have_no_preferences():
+    event = vobject.newFromBehavior("vevent")
+    for text, preference in (("a", "2"), ("b", "1")):
+        event.add("comment").value = text
+        event.comment_list[-1].params["PREF"] = [preference]
+    assert event.comment.value == event.getChildValue("comment") == "a"
 
 
 # ------------------------------------------------- value types (step 4a)
@@ -252,9 +317,9 @@ def test_encoding_b_written_as_data_uri(line, written):
     # Undone afterwards; written as read without conforming; an error when checking.
     assert isinstance(prop.value, bytes) and "ENCODING" in prop.params
     assert [_normal(x) for x in _lines(card, name, conform=False, validate=False)] == [_normal(line)]
-    with pytest.raises(ValidateError, match="isn't allowed on .* in vCard 4.0; use a data: URI"):
+    with pytest.raises(ValidationError, match="isn't allowed on .* in vCard 4.0; use a data: URI"):
         card.serialize(conform=False)
-    with pytest.raises(ValidateError):
+    with pytest.raises(ValidationError):
         vobject.readOne(_card(line).serialize(conform=False, validate=False), validate=True)
 
 

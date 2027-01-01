@@ -213,7 +213,7 @@ def test_group():
         "mailto:kid@example.com",
     ]
     without_kind = vobject.readOne(GROUP.replace("KIND:group\r\n", ""))
-    with pytest.raises(vobject.base.ValidateError, match="MEMBER is only allowed"):
+    with pytest.raises(vobject.base.ValidationError, match="MEMBER is only allowed"):
         without_kind.serialize()
 
 
@@ -232,7 +232,7 @@ def test_multilang():
     assert card.contents["n"][1].params["SORT-AS"] == ["yamada", "taro"]
     assert "N;ALTID=1;LANGUAGE=ja;SORT-AS=yamada,taro:山田;太郎;;;" in card.serialize()
     two_ns = MULTILANG.replace("N;ALTID=1;LANGUAGE=ja", "N;ALTID=2;LANGUAGE=ja")
-    with pytest.raises(vobject.base.ValidateError, match="more than 1 N"):
+    with pytest.raises(vobject.base.ValidationError, match="more than 1 N"):
         vobject.readOne(two_ns).serialize()
 
 

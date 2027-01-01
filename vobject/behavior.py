@@ -1,4 +1,5 @@
 from . import base
+from .errors import NativeValueError, ValidationError
 
 
 # ------------------------ Abstract class for behavior --------------------------
@@ -58,10 +59,11 @@ class Behavior:
     allowGroup = False
     forceUTC = False
     sortFirst = []
+    # The exception code for a value that can't be made native: see vobject.errors
+    invalidValueCode = "invalid-value"
 
     def __init__(self):
-        err = "Behavior subclasses are not meant to be instantiated"
-        raise base.VObjectError(err)
+        raise TypeError("Behavior classes aren't instantiated: use the class itself")
 
     @classmethod
     def validate(cls, obj, raiseException=False, complainUnrecognized=False):
@@ -71,36 +73,54 @@ class Behavior:
             The L{ContentLine<base.ContentLine>} or
             L{Component<base.Component>} to be validated.
         @param raiseException:
-            If True, raise a L{base.ValidateError} on validation failure.
+            If True, raise a L{errors.ValidationError} on validation failure.
             Otherwise return a boolean.
         @param complainUnrecognized:
             If True, fail to validate if an uncrecognized parameter or child is
             found.  Otherwise log the lack of recognition.
 
         """
+        if not isinstance(obj, base.VBase):
+            raise TypeError(f"expected a Component or ContentLine, not {type(obj).__name__}")
         if not cls.allowGroup and obj.group is not None:
-            raise base.VObjectError(f"{obj} has a group, but this object doesn't support groups")
+            if not raiseException:
+                return False
+            raise ValidationError(
+                f"{obj.name} has a group, but this object doesn't support groups",
+                getattr(obj, "lineNumber", None),
+                code="group-not-allowed",
+                property_name=obj.name,
+            )
         if isinstance(obj, base.ContentLine):
             return cls.lineValidate(obj, raiseException, complainUnrecognized)
-        elif isinstance(obj, base.Component):
+        else:
             keys = {}
             for child in obj.getChildren():
                 if not child.validate(raiseException, complainUnrecognized):
                     return False
-                keys.setdefault(child.name.upper(), set()).add(cls.cardinalityKey(child))
+                keys.setdefault(child.name.upper(), {}).setdefault(cls.cardinalityKey(child), child)
             count = {name: len(found) for name, found in keys.items()}
             for key, val in cls.knownChildren.items():
                 if count.get(key, 0) < val[0]:
                     if raiseException:
-                        raise base.ValidateError(f"{cls.name} components must contain at least {val[0]} {key}")
+                        raise ValidationError(
+                            f"{cls.name} components must contain at least {val[0]} {key}",
+                            getattr(obj, "lineNumber", None),
+                            code="missing-required",
+                            property_name=key,
+                        )
                     return False
                 if val[1] and count.get(key, 0) > val[1]:
                     if raiseException:
-                        raise base.ValidateError(f"{cls.name} components cannot contain more than {val[1]} {key}")
+                        extra = list(keys[key].values())[val[1]]
+                        raise ValidationError(
+                            f"{cls.name} components cannot contain more than {val[1]} {key}",
+                            getattr(extra, "lineNumber", None),
+                            code="too-many",
+                            property_name=key,
+                        )
                     return False
             return True
-        else:
-            raise base.VObjectError(f"{obj} is not a Component or Contentline")
 
     @classmethod
     def cardinalityKey(cls, child):
@@ -164,7 +184,7 @@ class Behavior:
         """
         Inverse of transformToNative.
         """
-        raise base.NativeError("No transformFromNative defined")
+        raise NativeValueError("No transformFromNative defined", code="invalid-value")
 
     @classmethod
     def writeNativeValues(cls, obj):
@@ -185,7 +205,7 @@ class Behavior:
         """
         Set implicit parameters, do encoding, return unicode string.
 
-        If validate is True, raise VObjectError if the line doesn't validate
+        If validate is True, raise ValidationError if the line doesn't validate
         after implicit parameters are generated.
 
         Default is to call base.defaultSerialize.
