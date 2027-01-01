@@ -1,5 +1,5 @@
 from . import base
-from .errors import NativeError, ValidateError, VObjectError
+from .errors import NativeError, ValidationError, VObjectError
 
 
 # ------------------------ Abstract class for behavior --------------------------
@@ -59,6 +59,8 @@ class Behavior:
     allowGroup = False
     forceUTC = False
     sortFirst = []
+    # The exception code for a value that can't be made native: see vobject.errors
+    invalidValueCode = "invalid-value"
 
     def __init__(self):
         err = "Behavior subclasses are not meant to be instantiated"
@@ -72,7 +74,7 @@ class Behavior:
             The L{ContentLine<base.ContentLine>} or
             L{Component<base.Component>} to be validated.
         @param raiseException:
-            If True, raise a L{errors.ValidateError} on validation failure.
+            If True, raise a L{errors.ValidationError} on validation failure.
             Otherwise return a boolean.
         @param complainUnrecognized:
             If True, fail to validate if an uncrecognized parameter or child is
@@ -80,7 +82,12 @@ class Behavior:
 
         """
         if not cls.allowGroup and obj.group is not None:
-            raise VObjectError(f"{obj} has a group, but this object doesn't support groups")
+            raise VObjectError(
+                f"{obj} has a group, but this object doesn't support groups",
+                getattr(obj, "lineNumber", None),
+                code="group-not-allowed",
+                property_name=obj.name,
+            )
         if isinstance(obj, base.ContentLine):
             return cls.lineValidate(obj, raiseException, complainUnrecognized)
         elif isinstance(obj, base.Component):
@@ -93,11 +100,19 @@ class Behavior:
             for key, val in cls.knownChildren.items():
                 if count.get(key, 0) < val[0]:
                     if raiseException:
-                        raise ValidateError(f"{cls.name} components must contain at least {val[0]} {key}")
+                        raise ValidationError(
+                            f"{cls.name} components must contain at least {val[0]} {key}",
+                            code="missing-required",
+                            property_name=key,
+                        )
                     return False
                 if val[1] and count.get(key, 0) > val[1]:
                     if raiseException:
-                        raise ValidateError(f"{cls.name} components cannot contain more than {val[1]} {key}")
+                        raise ValidationError(
+                            f"{cls.name} components cannot contain more than {val[1]} {key}",
+                            code="too-many",
+                            property_name=key,
+                        )
                     return False
             return True
         else:

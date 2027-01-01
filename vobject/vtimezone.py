@@ -20,7 +20,7 @@ import datetime
 import itertools
 import re
 
-from .errors import ParseError
+from .errors import InvalidValueError, ParseError, UnsupportedError
 
 # Most RRULEs in one VTIMEZONE: every lookup evaluates each of them.  The most
 # complex zones in the Olsen database need 24, and vobject writes up to 109.
@@ -36,6 +36,9 @@ MONTH_DAYS = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 # starting on each weekday.  This has a year of the same kind for each of the 400.
 _KINDS = {}
 SAME_KIND = [_KINDS.setdefault((calendar.isleap(y), calendar.weekday(y, 1, 1)), y) for y in range(2000, 2400)]
+FREQUENCIES = ("YEARLY", "MONTHLY", "WEEKLY", "DAILY", "HOURLY", "MINUTELY", "SECONDLY")
+# Valid, but not in a yearly rule with one onset a year, or from RFC 7529
+OTHER_RULE_PARTS = frozenset(("BYWEEKNO", "RSCALE", "SKIP"))
 RULE_PARTS = frozenset(
     "FREQ INTERVAL COUNT UNTIL WKST BYMONTH BYMONTHDAY BYYEARDAY BYDAY BYSETPOS BYHOUR BYMINUTE BYSECOND".split()
 )
@@ -72,8 +75,10 @@ class YearlyRule:  # pylint: disable=too-many-instance-attributes
         parts = {}
         for part in text.strip().upper().split(";"):
             name, _, value = part.partition("=")
-            if name in parts or name not in RULE_PARTS or not value:
+            if name in OTHER_RULE_PARTS:
                 raise self._refusal()
+            if name in parts or name not in RULE_PARTS or not value:
+                raise self._invalid()
             parts[name] = value
 
         def numbers(name, low, high, most=1):
@@ -81,10 +86,10 @@ class YearlyRule:  # pylint: disable=too-many-instance-attributes
             if name not in parts:
                 return []
             values = parts[name].split(",")
-            if len(values) > most or not all(NUMBER_RE.match(v) for v in values):
-                raise self._refusal()
+            if not all(NUMBER_RE.match(v) and low <= abs(int(v)) <= high for v in values):
+                raise self._invalid()
             values = [int(v) for v in values]
-            if not all(low <= abs(v) <= high for v in values):
+            if len(values) > most:
                 raise self._refusal()
             return values
 
@@ -92,16 +97,18 @@ class YearlyRule:  # pylint: disable=too-many-instance-attributes
             """Read one integer that isn't negative."""
             value = (numbers(name, low, high) or [default])[0]
             if value is not None and value < 0:
-                raise self._refusal()
+                raise self._invalid()
             return value
 
-        if parts.get("FREQ") != "YEARLY" or parts.get("WKST", "MO") not in WEEKDAYS:
+        if parts.get("FREQ") not in FREQUENCIES or parts.get("WKST", "MO") not in WEEKDAYS:
+            raise self._invalid()
+        if parts["FREQ"] != "YEARLY":
             raise self._refusal()
         if ZERO_RE.match(parts.get("BYMONTHDAY", "")):
             # Not valid, but some calendars have it.  dateutil reads it as every
             # day of BYMONTH: only the first of them changes the offset.
             if "BYMONTH" not in parts or {"BYDAY", "BYYEARDAY", "BYSETPOS", "COUNT"} & set(parts):
-                raise self._refusal()
+                raise self._invalid()
             parts["BYMONTHDAY"] = "1"
         # Either has the same effect from 9999 up, as years end there
         self.interval = min(self._read_positive(parts.get("INTERVAL", "1")), datetime.MAXYEAR)
@@ -116,27 +123,37 @@ class YearlyRule:  # pylint: disable=too-many-instance-attributes
         )
         monthdays = numbers("BYMONTHDAY", 1, 31, 7)
         yeardays = numbers("BYYEARDAY", 1, 366, 7)
-        setpos = (numbers("BYSETPOS", 1, 5) or [0])[0]
+        setpos = (numbers("BYSETPOS", 1, 366) or [0])[0]
         self._set_days(parts.get("BYDAY"), monthdays, yeardays, setpos)
         self._check_matches()
         self.until = self._read_until(parts["UNTIL"]) if "UNTIL" in parts else None
 
     def _refusal(self):
-        return ParseError(f"Unsupported RRULE in a VTIMEZONE: {self.text[:80]}")
+        """The error for a rule that's valid, but not one a time zone would use."""
+        return UnsupportedError(
+            f"Unsupported RRULE in a VTIMEZONE: {self.text[:80]}", code="unsupported-rule", property_name="RRULE"
+        )
+
+    def _invalid(self):
+        return InvalidValueError(
+            f"Invalid RRULE in a VTIMEZONE: {self.text[:80]}", code="invalid-rule", property_name="RRULE"
+        )
 
     def _set_days(self, byday, monthdays, yeardays, setpos):
         self.weekday, self.nth = None, 0
         if byday:
-            match = BYDAY_RE.match(byday)
-            if not match:
+            matches = [BYDAY_RE.match(day) for day in byday.split(",")]
+            if not all(matches) or any(m.group(1) and not 0 < abs(int(m.group(1))) <= 53 for m in matches):
+                raise self._invalid()
+            if len(matches) > 1:
                 raise self._refusal()
-            self.weekday = WEEKDAYS.index(match.group(2))
-            self.nth = int(match.group(1) or 0)
-            if match.group(1) and not 0 < abs(self.nth) <= (5 if self.month else 53):
+            self.weekday = WEEKDAYS.index(matches[0].group(2))
+            self.nth = int(matches[0].group(1) or 0)
+            if self.month and abs(self.nth) > 5:
                 raise self._refusal()
         if setpos:
             # BYDAY=SU;BYSETPOS=-1 is another way to write BYDAY=-1SU
-            if self.weekday is None or self.nth or not self.month or monthdays:
+            if self.weekday is None or self.nth or not self.month or monthdays or abs(setpos) > 5:
                 raise self._refusal()
             self.nth = setpos
         self.days = monthdays or yeardays
@@ -177,17 +194,17 @@ class YearlyRule:  # pylint: disable=too-many-instance-attributes
     def _read_positive(self, value):
         match = POSITIVE_RE.match(value)
         if not match:
-            raise self._refusal()
+            raise self._invalid()
         return int(match.group(1))
 
     def _read_until(self, value):
         match = UNTIL_RE.match(value)
         if not match:
-            raise self._refusal()
+            raise self._invalid()
         try:
             return to_seconds(datetime.datetime.strptime(match.group(1) + (match.group(2) or "000000"), "%Y%m%d%H%M%S"))
-        except ValueError:
-            raise self._refusal()
+        except ValueError as e:
+            raise self._invalid() from e
 
     def onset(self, year):
         """Return this year's onset in seconds, or None.  Ignores DTSTART, COUNT and UNTIL."""
@@ -257,12 +274,12 @@ class YearlyRule:  # pylint: disable=too-many-instance-attributes
 class Observance:
     """A STANDARD or DAYLIGHT component: the offsets and name in use from each of its onsets."""
 
-    def __init__(self, isdst, start, offsetfrom, offsetto, name=None, rrules=(), rdates=()):
+    def __init__(self, isdst, start, offsetfrom, offsetto, name=None, rules=(), rdates=()):
         self.isdst = isdst
         self.offsetfrom = offsetfrom
         self.offsetto = offsetto
         self.name = name
-        self.rules = [YearlyRule(rule, start) for rule in rrules]
+        self.rules = list(rules)
         self.dates = [to_seconds(start)] + [to_seconds(d) for d in rdates]
 
     @property
@@ -278,9 +295,11 @@ class VTimezoneInfo(datetime.tzinfo):
         self.tzid = tzid
         self._observances = tuple(observances)
         if not self._observances:
-            raise ParseError("A VTIMEZONE needs a STANDARD or DAYLIGHT component")
+            raise ParseError("A VTIMEZONE needs a STANDARD or DAYLIGHT component", code="missing-required")
         if sum(len(o.rules) for o in self._observances) > MAX_RULES:
-            raise ParseError(f"A VTIMEZONE may not have more than {MAX_RULES} RRULEs")
+            raise UnsupportedError(
+                f"A VTIMEZONE may not have more than {MAX_RULES} RRULEs", code="too-many-rules", property_name="RRULE"
+            )
         # RFC 5545 doesn't say what applies before the first onset
         self._first = next((o for o in self._observances if not o.isdst), self._observances[0])
         # How far each observance's onsets move, in seconds, to compare them with:

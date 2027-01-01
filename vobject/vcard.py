@@ -20,7 +20,7 @@ from .base import (
     str_,
     strictReading,
 )
-from .errors import ValidateError, VObjectError
+from .errors import SerializationError, ValidationError
 from .icalendar import MultiTextBehavior, stringToTextValues
 from .values import ClientPidMap, DateAndOrTime, Gender, Geo, LanguageTag, Timestamp, Uri, UtcOffset
 
@@ -309,7 +309,12 @@ class VCardTextBehavior(behavior.Behavior):
                     line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
                 except ValueError as exc:  # binascii.Error
                     if strictReading.get():
-                        raise ValidateError(f"{line.name}: invalid base64", line.lineNumber) from exc
+                        raise ValidationError(
+                            f"{line.name}: invalid base64",
+                            line.lineNumber,
+                            code="invalid-encoding",
+                            property_name=line.name,
+                        ) from exc
                     # Keep it encoded, so it's written back as it was read.
                     logger.warning("%s at line %s: invalid base64, kept as read", line.name, line.lineNumber)
                     return
@@ -336,7 +341,12 @@ class VCardTextBehavior(behavior.Behavior):
                     try:
                         value = value.encode(charset)
                     except (LookupError, ValueError) as ex:
-                        raise VObjectError(f"Can't encode {line.name} as {charset}: {ex}", line.lineNumber) from ex
+                        raise SerializationError(
+                            f"Can't encode {line.name} as {charset}: {ex}",
+                            line.lineNumber,
+                            code="invalid-charset",
+                            property_name=line.name,
+                        ) from ex
                 line.value = encodings.encodeTransfer(value, encodings.BASE64)
             elif isTextValue(line):
                 line.value = escapeText(line, line.value)
@@ -527,7 +537,7 @@ class VCard3_0(VCardBehavior):
         property; for TZ, a timedelta or fixed-offset datetime.timezone (a
         UTC offset) or a zoneinfo.ZoneInfo (its name, as RFC 6350 prefers).
         value_type is the VALUE parameter the line then needs, or None.
-        Raises VObjectError for a value the property's type can't hold.
+        Raises SerializationError for a value the property's type can't hold.
         """
         value = line.value
         kind = cls.valueType(line)
@@ -549,9 +559,12 @@ class VCard3_0(VCardBehavior):
         is_datetime = isinstance(value, datetime.datetime)
         is_time = isinstance(value, datetime.time)
         if (kind == "timestamp" and not is_datetime) or (is_time and (cls.extendedDateForm or kind == "date")):
-            raise VObjectError(
+            raise SerializationError(
                 f"{line.name} in vCard {cls.versionString} can't be a {type(value).__name__}: "
-                f"its value type is {kind}"
+                f"its value type is {kind}",
+                line.lineNumber,
+                code="invalid-date",
+                property_name=line.name,
             )
         if not cls.extendedDateForm:
             return str(DateAndOrTime.from_python(value))
@@ -563,12 +576,27 @@ class VCard3_0(VCardBehavior):
     @classmethod
     def _zoneNameText(cls, line, value):
         if cls.tzNameValue is False:
-            raise VObjectError(f"TZ in vCard {cls.versionString} is a UTC offset: it can't be a time zone name")
+            raise SerializationError(
+                f"TZ in vCard {cls.versionString} is a UTC offset: it can't be a time zone name",
+                line.lineNumber,
+                code="invalid-value",
+                property_name=line.name,
+            )
         if value.key is None:
-            raise VObjectError("TZ can't be a ZoneInfo without a key (one made with ZoneInfo.from_file())")
+            raise SerializationError(
+                "TZ can't be a ZoneInfo without a key (one made with ZoneInfo.from_file())",
+                line.lineNumber,
+                code="invalid-value",
+                property_name=line.name,
+            )
         values = line.params.get("VALUE")
         if values and str(values[0]).lower() != "text":
-            raise VObjectError(f"TZ;VALUE={values[0]} can't be a time zone name")
+            raise SerializationError(
+                f"TZ;VALUE={values[0]} can't be a time zone name",
+                line.lineNumber,
+                code="invalid-value",
+                property_name=line.name,
+            )
         return value.key, None if values else cls.tzNameValue
 
     @classmethod
@@ -641,12 +669,14 @@ class VCard3_0(VCardBehavior):
         have no more components than the version allows.
         """
         if isinstance(obj, Component):
-            for severity, _code, message, line in cls.cardProblems(obj):
+            for severity, code, message, line in cls.cardProblems(obj):
                 if severity == "warning":
                     logger.warning("%s", message)
                     continue
                 if raiseException:
-                    raise ValidateError(message, getattr(line, "lineNumber", None))
+                    raise ValidationError(
+                        message, getattr(line, "lineNumber", None), code=code, property_name=getattr(line, "name", None)
+                    )
                 return False
         return super().validate(obj, raiseException, complainUnrecognized)
 
@@ -927,10 +957,12 @@ class VCard2_1(VCard3_0):
             output = "bytes" if isinstance(buf, ByteSink) else "str"
             for line in obj.lines():
                 if cls.neededEncoding(line, "8bit", output) == encodings.QUOTED_PRINTABLE:
-                    raise VObjectError(
+                    raise SerializationError(
                         f"{line.name} can't be written as it is in vCard 2.1: it needs "
                         "ENCODING=QUOTED-PRINTABLE; serialize with conform=True to add it",
                         line.lineNumber,
+                        code="needs-quoted-printable",
+                        property_name=line.name,
                     )
         return super().serialize(obj, buf, lineLength, validate, *args, **kwargs)
 
@@ -1192,7 +1224,7 @@ class VCard4_0(VCard3_0):
         yield from super().lineProblems(line)
         for pref in line.params.get("PREF", []):
             if not (str(pref).isdigit() and 1 <= int(pref) <= 100):
-                yield "error", "bad-pref", f"{line.name}'s PREF must be an integer from 1 to 100, not {pref!r}", line
+                yield "error", "invalid-pref", f"{line.name}'s PREF must be an integer from 1 to 100, not {pref!r}", line
         value = line.value
         kind = cls.valueType(line)
         if type(value) is str and value and kind in _TYPED_VALUE_TYPES:  # pylint: disable=unidiomatic-typecheck

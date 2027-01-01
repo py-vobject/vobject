@@ -9,13 +9,24 @@ import copy
 import io
 import logging
 import re
-import sys
 
 from . import encodings
+from .deprecation import deprecated_names
 
-# All four are also part of this module's API: existing code imports them from here
-from .errors import NativeError, ParseError, ValidateError, VObjectError  # noqa: F401  # pylint: disable=unused-import
+# These are also part of this module's API: existing code imports them from here
+from .errors import (  # noqa: F401  # pylint: disable=unused-import
+    InvalidValueError,
+    NativeError,
+    ParseError,
+    RecurrenceError,
+    SerializationError,
+    UnsupportedError,
+    ValidationError,
+    VObjectError,
+)
 from .linebuffer import LogicalLineBuffer
+
+__getattr__ = deprecated_names(__name__, {"ValidateError": ValidationError})
 
 # Removed python 2 compatibility code : flake8 fixes
 basestring = (str, bytes)
@@ -165,19 +176,10 @@ class VBase:
             try:
                 return self.behavior.transformToNative(self)
             except Exception as e:
-                # wrap errors in transformation in a ParseError
-                lineNumber = getattr(self, "lineNumber", None)
-
                 if isinstance(e, ParseError):
-                    if lineNumber is not None:
-                        e.lineNumber = lineNumber
+                    e.locate(self)
                     raise
-
-                msg = (
-                    f"In transformToNative, unhandled exception on line {lineNumber}: {sys.exc_info()[0]}:"
-                    f" {sys.exc_info()[1]} ({self_orig})"
-                )
-                raise ParseError(msg, lineNumber)
+                raise unreadableValue(self_orig, e, self.behavior.invalidValueCode) from e
 
     def transformFromNative(self):
         """
@@ -193,21 +195,19 @@ class VBase:
         should return a new object, not self after modifications.
         """
         if self.isNative and self.behavior and self.behavior.hasNative:
+            value_type = type(getattr(self, "value", self)).__name__
             try:
                 return self.behavior.transformFromNative(self)
             except Exception as e:
-                # wrap errors in transformation in a NativeError
-                lineNumber = getattr(self, "lineNumber", None)
                 if isinstance(e, NativeError):
-                    if lineNumber is not None:
-                        e.lineNumber = lineNumber
+                    e.locate(self)
                     raise
-
-                msg = (
-                    f"In transformFromNative, unhandled exception on line {lineNumber} {sys.exc_info()[0]}:"
-                    f" {sys.exc_info()[1]}"
-                )
-                raise NativeError(msg, lineNumber)
+                raise NativeError(
+                    f"{self.name}: can't write a value of type {value_type} ({type(e).__name__}: {e})",
+                    getattr(self, "lineNumber", None),
+                    code=getattr(e, "code", self.behavior.invalidValueCode),
+                    property_name=self.name,
+                ) from e
         else:
             return self
 
@@ -685,7 +685,9 @@ class Component(VBase):
         if self.name or self.useBegin:
             if self.name == name:
                 return
-            raise VObjectError("This component already has a PROFILE or uses BEGIN.")
+            raise VObjectError(
+                "This component already has a PROFILE or uses BEGIN.", code="invalid-profile", property_name="PROFILE"
+            )
         self.name = name.upper()
 
     def __getattr__(self, name):
@@ -901,6 +903,27 @@ class Component(VBase):
                 line.prettyPrint(level + 1, tabwidth)
 
 
+def valueProblem(obj, cause):
+    """Say what's wrong with a property's value, or a component, that made cause be raised."""
+    if isinstance(obj, ContentLine):
+        msg = f"{obj.name}: invalid value {obj.value!r:.80}"
+    else:
+        msg = f"{obj.name}: can't be read"
+    if isinstance(cause, VObjectError):
+        return f"{msg}: {cause.msg}"
+    if isinstance(cause, ValueError):
+        return f"{msg}: {cause}"
+    # Not one of the usual problems, so its type may matter
+    return f"{msg}: {type(cause).__name__}: {cause}"
+
+
+def unreadableValue(obj, cause, code="invalid-value"):
+    """Return the InvalidValueError to raise because reading obj made cause be raised."""
+    return InvalidValueError(
+        valueProblem(obj, cause), getattr(obj, "lineNumber", None), code=code, property_name=obj.name
+    )
+
+
 # --------- Parsing functions and parseLine regular expressions ----------------
 
 # Note that underscore is not legal for names, it's included because
@@ -981,7 +1004,7 @@ def parseLine(line, lineNumber=None):
     """
     match = line_re.match(line)
     if match is None:
-        raise ParseError(f"Failed to parse line: {line}", lineNumber)
+        raise ParseError(f"Failed to parse line: {line}", lineNumber, code="invalid-line")
     # Underscores are replaced with dash to work around Lotus Notes
     return (
         match.group("name").replace("_", "-"),
@@ -1130,7 +1153,7 @@ def bufferToContentLine(buffer, n, from_str):
     end = buffer.header_end
     if end is None:
         text = raw.decode("utf-8", "surrogateescape") if from_str else decodeHeader(raw)
-        raise ParseError(f"Failed to parse line: {text}", n)
+        raise ParseError(f"Failed to parse line: {text}", n, code="invalid-line")
     header = raw[:end]
     header_text = header.decode("utf-8", "surrogateescape") if from_str else decodeHeader(header)
     name, params, _value, group = parseLine(header_text + ":", n)
@@ -1194,9 +1217,9 @@ def dquoteEscape(param):
     (without RFC 6868's escapes; see caretEncode()), so either raises.
     """
     if param.find('"') >= 0:
-        raise VObjectError("Double quotes aren't allowed in parameter values.")
+        raise SerializationError("Double quotes aren't allowed in parameter values.", code="invalid-parameter")
     if "\n" in param or "\r" in param:
-        raise VObjectError("Line breaks aren't allowed in parameter values.")
+        raise SerializationError("Line breaks aren't allowed in parameter values.", code="invalid-parameter")
     for char in ",;:":
         if param.find(char) >= 0:
             return '"' + param + '"'
@@ -1266,7 +1289,8 @@ def foldBytes(outbuf, parts, lineLength=75, line=None):
     parts is a list of (text, charset): e.g. the header in UTF-8 and the
     value in its CHARSET.  Folding counts each character's octets in its own
     charset and only falls between characters, so a multi-byte character
-    is never split.  A character a charset can't encode raises VObjectError.
+    is never split.  A character a charset can't encode raises
+    SerializationError.
     """
     pieces = []
     total = 0
@@ -1276,7 +1300,12 @@ def foldBytes(outbuf, parts, lineLength=75, line=None):
         except (LookupError, ValueError) as ex:
             name = line.name if line is not None else "line"
             number = line.lineNumber if line is not None else None
-            raise VObjectError(f"Can't encode {name} as {charset}: {ex}", number) from ex
+            raise SerializationError(
+                f"Can't encode {name} as {charset}: {ex}",
+                number,
+                code="invalid-charset",
+                property_name=line.name if line is not None else None,
+            ) from ex
         pieces.append((text, charset, data))
         total += len(data)
     if total < lineLength:
@@ -1324,9 +1353,11 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
     outbuf = buf or io.StringIO()
 
     def headerToken(value, kind="name"):
-        """value, if it's a valid name for the header; else raise VObjectError."""
+        """value, if it's a valid name for the header; else raise SerializationError."""
         if not isinstance(value, str) or re.fullmatch(P_NAME, value) is None:
-            raise VObjectError(f"invalid {kind} {value!r}: use only letters, digits, '-', and '_'")
+            raise SerializationError(
+                f"invalid {kind} {value!r}: use only letters, digits, '-', and '_'", code="invalid-name"
+            )
         return value
 
     if isinstance(obj, Component):
@@ -1386,7 +1417,12 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
             elif binary:
                 value = obj.value
                 if isinstance(value, str) and ("\n" in value or "\r" in value):
-                    raise VObjectError(f"{obj.name} has a line break that can't be written", obj.lineNumber)
+                    raise SerializationError(
+                        f"{obj.name} has a line break that can't be written",
+                        obj.lineNumber,
+                        code="line-break-not-allowed",
+                        property_name=obj.name,
+                    )
                 # Base64 is ASCII; other values are written in their CHARSET.
                 charset = "ascii" if transfer is not None else obj.params.get("CHARSET", [default_charset])[0]
                 foldBytes(outbuf, [(s.getvalue(), "utf-8"), (str(value), charset)], lineLength, obj)
@@ -1394,7 +1430,12 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
                 if isinstance(obj.value, str) and ("\n" in obj.value or "\r" in obj.value):
                     # A raw line break would end the line early, so the rest
                     # of the value would be read as new properties.
-                    raise VObjectError(f"{obj.name} has a line break that can't be written", obj.lineNumber)
+                    raise SerializationError(
+                        f"{obj.name} has a line break that can't be written",
+                        obj.lineNumber,
+                        code="line-break-not-allowed",
+                        property_name=obj.name,
+                    )
                 try:
                     s.write(f"{obj.value}")
                 except (UnicodeDecodeError, UnicodeEncodeError):
@@ -1541,7 +1582,11 @@ def readComponents(
                 stack.modifyTop(vline)
             elif vline.name == "BEGIN":
                 if len(stack) >= max_nesting:
-                    raise ParseError(f"Component nesting depth exceeds requested maximum of {max_nesting} levels", n)
+                    raise UnsupportedError(
+                        f"Component nesting depth exceeds requested maximum of {max_nesting} levels",
+                        n,
+                        code="nested-too-deeply",
+                    )
                 stack.push(Component(vline.value, group=vline.group))
             elif vline.name == "PROFILE":
                 if not stack.top():
@@ -1549,7 +1594,11 @@ def readComponents(
                 stack.top().setProfile(vline.value)
             elif vline.name == "END":
                 if len(stack) == 0:
-                    raise ParseError(f"Attempted to end the {vline.value} component but it was never opened", n)
+                    raise ParseError(
+                        f"Attempted to end the {vline.value} component but it was never opened",
+                        n,
+                        code="unopened-component",
+                    )
 
                 if vline.value.upper() == stack.topName():  # START matches END
                     if len(stack) == 1:
@@ -1576,14 +1625,14 @@ def readComponents(
                     else:
                         stack.modifyTop(stack.pop())
                 else:
-                    raise ParseError(f"{stack.topName()} component wasn't closed", n)
+                    raise ParseError(f"{stack.topName()} component wasn't closed", n, code="unclosed-component")
             else:
                 stack.modifyTop(vline)  # not a START or END line
         if stack.top():
             if stack.topName() is None:
                 logger.warning("Top level component was never named")
             elif stack.top().useBegin:
-                raise ParseError(f"Component {stack.topName()} was never closed", n)
+                raise ParseError(f"Component {stack.topName()} was never closed", n, code="unclosed-component")
             component = stack.pop()
             decode(component)
             yield component
@@ -1614,7 +1663,7 @@ def readOne(
     except StopIteration:
         # An empty (or whitespace-only) stream yields no components; report it
         # as a parse error instead of letting a bare StopIteration escape.
-        raise ParseError("No components in stream")
+        raise ParseError("No components in stream", code="no-components")
 
 
 # --------------------------- version registry ---------------------------------
@@ -1665,7 +1714,7 @@ def newFromBehavior(name, id_=None):
     name = name.upper()
     behavior = getBehavior(name, id_)
     if behavior is None:
-        raise VObjectError(f"No behavior found named {name}")
+        raise VObjectError(f"No behavior found named {name}", code="unknown-behavior")
     if behavior.isComponent:
         obj = Component(name)
     else:

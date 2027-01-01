@@ -398,12 +398,27 @@ More Details
   * Converting from UTC uses each observance's TZOFFSETFROM.  dateutil could
     give a time an hour out near changes that aren't between standard and
     daylight time.
-* The exceptions are defined in `vobject.errors`.  Importing them from
-  `vobject.base` still works.
-* `getrruleset()` raises `ValueError` for a rule with an `INTERVAL` below 1, or
-  whose `BYMONTH` and `BYMONTHDAY` never occur, such as 30 February.  dateutil
-  could search for occurrences of these for seconds, or forever.  Expanding
-  other rules can still take long, or never end (#133).
+* The exceptions are defined in `vobject.errors`, and are more specific.
+  Importing them from `vobject.base` still works, and so does catching
+  `ParseError` or `VObjectError`.
+  * `InvalidValueError`, a `ParseError`, is for one property's value that can't
+    be read, and `UnsupportedError`, also a `ParseError`, for data that vobject
+    refuses, such as a VTIMEZONE with a `FREQ=SECONDLY` rule.
+  * `SerializationError` is for an object that can't be written.  `NativeError`
+    is now one of these.
+  * `RecurrenceError` is for a recurrence rule that `getrruleset()` refuses.
+    It's also a `ValueError`.
+  * `ValidateError` is now called `ValidationError`.  The old name still works,
+    but is deprecated.
+  * Each has a `code` for its kind of problem, such as `invalid-date`, and the
+    `property_name`, if they're known.  `vobject.errors` lists the codes.
+  * Messages say which value is wrong, instead of `In transformToNative,
+    unhandled exception`, and give the line number of a problem in a VTIMEZONE.
+    The original exception is the new one's `__cause__`.
+* `getrruleset()` raises `RecurrenceError` for a rule with an `INTERVAL`
+  below 1, or whose `BYMONTH` and `BYMONTHDAY` never occur, such as
+  30 February.  dateutil could search for occurrences of these for seconds,
+  or forever.  Expanding other rules can still take long, or never end (#133).
 * iCalendar time zones (#154, #155):
   * A TZID with no matching VTIMEZONE is looked up with the standard
     library's `zoneinfo` instead of pytz, so such values get `ZoneInfo`

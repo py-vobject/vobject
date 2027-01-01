@@ -40,9 +40,14 @@ from .base import (
     logger,
     registerBehavior,
     strictReading,
+    unreadableValue,
+    valueProblem,
 )
-from .errors import NativeError, ParseError, ValidateError, VObjectError
-from .vtimezone import MONTH_DAYS, Observance, VTimezoneInfo
+from .deprecation import deprecated_names
+from .errors import InvalidValueError, NativeError, ParseError, RecurrenceError, ValidationError, VObjectError
+from .vtimezone import MONTH_DAYS, Observance, VTimezoneInfo, YearlyRule
+
+__getattr__ = deprecated_names(__name__, {"ValidateError": ValidationError})
 
 # ------------------------------- Constants ------------------------------------
 DATENAMES = ("rdate", "exdate")
@@ -180,7 +185,9 @@ class TimezoneComponent(Component):
 
         tzid = self.contents.get("tzid")
         if not tzid or not tzid[-1].value:
-            raise ParseError("VTIMEZONE components must contain a valid TZID")
+            raise ParseError(
+                "VTIMEZONE components must contain a valid TZID", code="missing-required", property_name="TZID"
+            )
         observances = [
             _readObservance(child) for child in self.components() if child.name.upper() in ("STANDARD", "DAYLIGHT")
         ]
@@ -411,7 +418,7 @@ class TimezoneComponent(Component):
                 return toUnicode(tzinfo.tzname(dt))
 
         # There was no standard time in 2000!
-        raise VObjectError(f"Unable to guess TZID for tzinfo {tzinfo}")
+        raise VObjectError(f"Unable to guess TZID for tzinfo {tzinfo}", code="unknown-timezone")
 
     def __str__(self):
         return f"<VTIMEZONE | {getattr(self, 'tzid', 'No TZID')}>"
@@ -800,7 +807,12 @@ class TextBehavior(behavior.Behavior):
                     line.value = encodings.decodeTransfer(line.value, encodings.BASE64)
                 except ValueError as exc:  # binascii.Error
                     if strictReading.get():
-                        raise ValidateError(f"{line.name}: invalid base64", line.lineNumber) from exc
+                        raise ValidationError(
+                            f"{line.name}: invalid base64",
+                            line.lineNumber,
+                            code="invalid-encoding",
+                            property_name=line.name,
+                        ) from exc
                     # Keep it encoded, so it's written back as it was read.
                     logger.warning("%s at line %s: invalid base64, kept as read", line.name, line.lineNumber)
                     return
@@ -813,7 +825,12 @@ class TextBehavior(behavior.Behavior):
                 # strictly, which rejects it.  A doubled backslash is kept:
                 # it's more likely a Windows path (\\server\share) than escaping.
                 if strictReading.get():
-                    raise ValidateError(f"{line.name}: a URI can't contain a backslash", line.lineNumber)
+                    raise ValidationError(
+                        f"{line.name}: a URI can't contain a backslash",
+                        line.lineNumber,
+                        code="invalid-value",
+                        property_name=line.name,
+                    )
                 line.value = re.sub(r"\\([,;])", r"\1", line.value)
             line.encoded = False
 
@@ -897,6 +914,7 @@ class DateTimeBehavior(behavior.Behavior):
     """
 
     hasNative = True
+    invalidValueCode = "invalid-date"
 
     @classmethod
     def lineValidate(cls, line, raiseException, complainUnrecognized):
@@ -905,7 +923,9 @@ class DateTimeBehavior(behavior.Behavior):
                 stringToDateTime(line.value, strict=True)
             except (ParseError, ValueError) as exc:
                 if raiseException:
-                    raise ValidateError(f"{line.name}: invalid DATE-TIME", line.lineNumber) from exc
+                    raise ValidationError(
+                        valueProblem(line, exc), line.lineNumber, code="invalid-date", property_name=line.name
+                    ) from exc
                 return False
         return True
 
@@ -971,6 +991,7 @@ class DateOrDateTimeBehavior(behavior.Behavior):
     """
 
     hasNative = True
+    invalidValueCode = "invalid-date"
 
     @classmethod
     def lineValidate(cls, line, raiseException, complainUnrecognized):
@@ -982,10 +1003,12 @@ class DateOrDateTimeBehavior(behavior.Behavior):
                 elif value_type == "DATE-TIME":
                     stringToDateTime(line.value, strict=True)
                 else:
-                    raise ValueError("invalid value type")
+                    raise ValueError("VALUE must be DATE or DATE-TIME")
             except (ParseError, ValueError) as exc:
                 if raiseException:
-                    raise ValidateError(f"{line.name}: invalid {value_type}", line.lineNumber) from exc
+                    raise ValidationError(
+                        valueProblem(line, exc), line.lineNumber, code="invalid-date", property_name=line.name
+                    ) from exc
                 return False
         return True
 
@@ -1042,6 +1065,7 @@ class MultiDateBehavior(behavior.Behavior):
     """
 
     hasNative = True
+    invalidValueCode = "invalid-date"
 
     @staticmethod
     def transformToNative(obj):
@@ -1064,11 +1088,11 @@ class MultiDateBehavior(behavior.Behavior):
             valTexts = [x.strip() for x in valTexts]
             valueParam = "DATE"
         if valueParam == "DATE":
-            obj.value = [stringToDate(x) for x in valTexts]
+            obj.value = _readEach(valTexts, stringToDate)
         elif valueParam == "DATE-TIME":
-            obj.value = [stringToDateTime(x, tzinfo) for x in valTexts]
+            obj.value = _readEach(valTexts, lambda x: stringToDateTime(x, tzinfo))
         elif valueParam == "PERIOD":
-            obj.value = [stringToPeriod(x, tzinfo) for x in valTexts]
+            obj.value = _readEach(valTexts, lambda x: stringToPeriod(x, tzinfo))
         return obj
 
     @staticmethod
@@ -1136,7 +1160,12 @@ class MultiDateBehavior(behavior.Behavior):
         if problem is None:
             return True
         if raiseException:
-            raise ValidateError(f"{line.name}: {problem}", getattr(line, "lineNumber", None))
+            raise ValidationError(
+                f"{line.name}: {problem}",
+                getattr(line, "lineNumber", None),
+                code="invalid-date",
+                property_name=line.name,
+            )
         return False
 
     @classmethod
@@ -1161,12 +1190,12 @@ class MultiDateBehavior(behavior.Behavior):
                     elif valueType == "DATE-TIME":
                         stringToDateTime(item, strict=True)
                     elif valueType == "PERIOD":
-                        start, end = item.split("/")
+                        start, end = _splitPeriod(item)
                         stringToDateTime(start, strict=True)
                         if not isDuration(end):
                             stringToDateTime(end, strict=True)
-            except (ParseError, ValueError):
-                problem = "invalid date or date-time value"
+            except (ParseError, ValueError) as exc:
+                problem = f"invalid date or date-time value {item!r:.80}: {getattr(exc, 'msg', exc)}"
 
         if problem is None and valueType == "PERIOD" and line.name.upper() == "EXDATE":
             problem = "values can't be periods (RFC 5545 3.8.5.1)"
@@ -1186,7 +1215,7 @@ class MultiDateBehavior(behavior.Behavior):
             return obj
         valueType, tzinfo, problem = cls._analyze(obj.value)
         if problem is not None:
-            raise NativeError(f"{obj.name}: {problem}")
+            raise NativeError(f"{obj.name}: {problem}", code="invalid-date", property_name=obj.name)
 
         values = obj.value
         obj.isNative = False
@@ -1487,15 +1516,14 @@ class VTimezone(VCalendarComponentBehavior):
         if not hasattr(obj, "tzid") or obj.tzid.value is None:
             if raiseException:
                 m = "VTIMEZONE components must contain a valid TZID"
-                raise ValidateError(m)
+                raise ValidationError(m, code="missing-required", property_name="TZID")
             return False
         if "standard" in obj.contents or "daylight" in obj.contents:
             return super(VTimezone, cls).validate(obj, raiseException, *args)
         else:
             if raiseException:
-                m = "VTIMEZONE components must contain a STANDARD or a DAYLIGHT\
-                     component"
-                raise ValidateError(m)
+                m = "VTIMEZONE components must contain a STANDARD or a DAYLIGHT component"
+                raise ValidationError(m, code="missing-required")
             return False
 
     @staticmethod
@@ -1592,9 +1620,8 @@ class VEvent(RecurringBehavior):
     def validate(cls, obj, raiseException, *args):
         if "dtend" in obj.contents and "duration" in obj.contents:
             if raiseException:
-                m = "VEVENT components cannot contain both DTEND and DURATION\
-                     components"
-                raise ValidateError(m)
+                m = "VEVENT components cannot contain both DTEND and DURATION components"
+                raise ValidationError(m, code="conflicting-properties", property_name="DURATION")
             return False
         else:
             return super(VEvent, cls).validate(obj, raiseException, *args)
@@ -1652,9 +1679,8 @@ class VTodo(RecurringBehavior):
     def validate(cls, obj, raiseException, *args):
         if "due" in obj.contents and "duration" in obj.contents:
             if raiseException:
-                m = "VTODO components cannot contain both DUE and DURATION\
-                     components"
-                raise ValidateError(m)
+                m = "VTODO components cannot contain both DUE and DURATION components"
+                raise ValidationError(m, code="conflicting-properties", property_name="DURATION")
             return False
         else:
             return super(VTodo, cls).validate(obj, raiseException, *args)
@@ -1766,9 +1792,8 @@ class VAlarm(VCalendarComponentBehavior):
         # TODO
         if obj.contents.has_key('dtend') and obj.contents.has_key('duration'):
             if raiseException:
-                m = "VEVENT components cannot contain both DTEND and DURATION\
-                     components"
-                raise ValidateError(m)
+                m = "VEVENT components cannot contain both DTEND and DURATION components"
+                raise ValidationError(m, code="conflicting-properties", property_name="DURATION")
             return False
         else:
             return super(VEvent, cls).validate(obj, raiseException, *args)
@@ -1813,7 +1838,7 @@ class VAvailability(VCalendarComponentBehavior):
         if "dtend" in obj.contents and "duration" in obj.contents:
             if raiseException:
                 m = "VAVAILABILITY components cannot contain both DTEND and DURATION components"
-                raise ValidateError(m)
+                raise ValidationError(m, code="conflicting-properties", property_name="DURATION")
             return False
         else:
             return super(VAvailability, cls).validate(obj, raiseException, *args)
@@ -1854,15 +1879,13 @@ class Available(RecurringBehavior):
         has_duration = "duration" in obj.contents
         if has_dtend and has_duration:
             if raiseException:
-                m = "AVAILABLE components cannot contain both DTEND and DURATION\
-                     properties"
-                raise ValidateError(m)
+                m = "AVAILABLE components cannot contain both DTEND and DURATION properties"
+                raise ValidationError(m, code="conflicting-properties", property_name="DURATION")
             return False
         elif not (has_dtend or has_duration):
             if raiseException:
-                m = "AVAILABLE components must contain one of DTEND or DURATION\
-                     properties"
-                raise ValidateError(m)
+                m = "AVAILABLE components must contain one of DTEND or DURATION properties"
+                raise ValidationError(m, code="missing-required")
             return False
         else:
             return super(Available, cls).validate(obj, raiseException, *args)
@@ -1878,6 +1901,7 @@ class Duration(behavior.Behavior):
 
     name = "DURATION"
     hasNative = True
+    invalidValueCode = "invalid-duration"
 
     @staticmethod
     def transformToNative(obj):
@@ -1897,7 +1921,7 @@ class Duration(behavior.Behavior):
                 obj.value = deltalist[0]
                 return obj
             else:
-                raise ParseError("DURATION must have a single duration string.")
+                raise InvalidValueError("DURATION must have a single duration string.", code="invalid-duration")
 
     @staticmethod
     def transformFromNative(obj):
@@ -1922,6 +1946,7 @@ class Trigger(behavior.Behavior):
     name = "TRIGGER"
     description = "This property specifies when an alarm will trigger."
     hasNative = True
+    invalidValueCode = "invalid-duration"
     forceUTC = True
 
     @staticmethod
@@ -1950,15 +1975,15 @@ class Trigger(behavior.Behavior):
                     obj.isNative = False
                     dt = DateTimeBehavior.transformToNative(obj)
                     return dt
-                except (ParseError, ValueError):
+                except (ParseError, ValueError) as e:
                     msg = "TRIGGER with no VALUE not recognized as DURATION or as DATE-TIME"
-                    raise ParseError(msg)
+                    raise InvalidValueError(msg, code="invalid-duration") from e
         elif value == "DATE-TIME":
             # TRIGGERs with DATE-TIME values must be in UTC, we could validate
             # that fact, for now we take it on faith.
             return DateTimeBehavior.transformToNative(obj)
         else:
-            raise ParseError("VALUE must be DURATION or DATE-TIME")
+            raise InvalidValueError("VALUE must be DURATION or DATE-TIME", code="invalid-value")
 
     @staticmethod
     def transformFromNative(obj):
@@ -1968,7 +1993,7 @@ class Trigger(behavior.Behavior):
         elif type(obj.value) is datetime.timedelta:
             return Duration.transformFromNative(obj)
         else:
-            raise NativeError("Native TRIGGER values must be timedelta or datetime")
+            raise NativeError("Native TRIGGER values must be timedelta or datetime", code="invalid-value")
 
 
 registerBehavior(Trigger)
@@ -1980,6 +2005,7 @@ class PeriodBehavior(behavior.Behavior):
     """
 
     hasNative = True
+    invalidValueCode = "invalid-date"
 
     @staticmethod
     def transformToNative(obj):
@@ -1993,7 +2019,7 @@ class PeriodBehavior(behavior.Behavior):
             obj.value = []
             return obj
         tzinfo = getTzid(getattr(obj, "tzid_param", None))
-        obj.value = [stringToPeriod(x, tzinfo) for x in obj.value.split(",")]
+        obj.value = _readEach(obj.value.split(","), lambda x: stringToPeriod(x, tzinfo))
         return obj
 
     @classmethod
@@ -2175,7 +2201,7 @@ def vtimezoneYears(years):
 
 def _checkRecurrenceRule(rule, text):
     """
-    Raise ValueError for an event's rule that dateutil would search in vain.
+    Raise RecurrenceError for an event's rule that dateutil would search in vain.
 
     An INTERVAL below 1 never moves on from DTSTART, and dateutil looks for a
     date such as 30 February up to the year 9999.  This checks dateutil's
@@ -2183,13 +2209,13 @@ def _checkRecurrenceRule(rule, text):
     """
     # Several rules in one value would be read as an rruleset
     if not isinstance(rule, rrule.rrule) or rule._interval < 1:
-        raise ValueError(f"Invalid recurrence rule: {text[:80]}")
+        raise RecurrenceError(f"Invalid recurrence rule: {text[:80]}", code="invalid-rule")
     months = [m for m in rule._bymonth or range(1, 13) if 1 <= m <= 12]
     longest = max([MONTH_DAYS[m - 1] for m in months] or [0])
     # Not a day that dateutil took from DTSTART: such rules are cheap to search
     days = [abs(d) for d in rule._original_rule.get("bymonthday") or ()]
     if min(days or [1]) > longest:
-        raise ValueError(f"Recurrence rule never matches: {text[:80]}")
+        raise RecurrenceError(f"Recurrence rule never matches: {text[:80]}", code="rule-never-matches")
 
 
 def localUntil(rule, offsetfrom):
@@ -2231,11 +2257,11 @@ def _offsetToDelta(offset):
     """Read an RFC 5545 UTC-OFFSET.  The sign may be missing."""
     match = re.fullmatch(r"([+-]?)([0-9]{2})([0-9]{2})([0-9]{2})?", str(offset).strip())
     if not match:
-        raise ParseError(f"'{offset}' is not a valid UTC-OFFSET")
+        raise InvalidValueError(f"'{offset}' is not a valid UTC-OFFSET", code="invalid-offset")
     sign, hours, minutes, seconds = match.groups()
     delta = datetime.timedelta(hours=int(hours), minutes=int(minutes), seconds=int(seconds or 0))
     if delta >= datetime.timedelta(days=1):
-        raise ParseError(f"'{offset}' is not a valid UTC-OFFSET")
+        raise InvalidValueError(f"'{offset}' is not a valid UTC-OFFSET", code="invalid-offset")
     return -delta if sign == "-" else delta
 
 
@@ -2245,8 +2271,22 @@ def _readObservance(component):
     def last(name):
         lines = component.contents.get(name)
         if not lines:
-            raise ParseError(f"A VTIMEZONE's {component.name} component must have a {name.upper()}")
-        return lines[-1].value
+            raise ParseError(
+                f"A VTIMEZONE's {component.name} component must have a {name.upper()}",
+                code="missing-required",
+                property_name=name.upper(),
+            )
+        return lines[-1]
+
+    def read(line, function, code="invalid-date"):
+        """Return function(line.value); an error says which line it's for."""
+        try:
+            return function(line.value)
+        except ParseError as e:
+            e.locate(line)
+            raise
+        except (ValueError, TypeError) as e:
+            raise unreadableValue(line, e, code) from e
 
     def local(value):
         """Read an onset, whether or not its line has been made native."""
@@ -2259,23 +2299,25 @@ def _readObservance(component):
             value = datetime.datetime.combine(value, datetime.time())
         return value.replace(tzinfo=None)
 
-    rdates = []
-    for line in component.contents.get("rdate", ()):
-        values = line.value
+    def localList(values):
         if isinstance(values, str):
             values = [value.split("/")[0] for value in values.split(",") if value.strip()]
-        rdates.extend(local(value) for value in values)
+        return [local(value) for value in values]
 
+    start = read(last("dtstart"), local)
     offsetfrom = last("tzoffsetfrom")
     tzname = component.contents.get("tzname")
     return Observance(
         isdst=component.name.upper() == "DAYLIGHT",
-        start=local(last("dtstart")),
-        offsetfrom=_offsetToDelta(offsetfrom),
-        offsetto=_offsetToDelta(last("tzoffsetto")),
+        start=start,
+        offsetfrom=read(offsetfrom, _offsetToDelta),
+        offsetto=read(last("tzoffsetto"), _offsetToDelta),
         name=toUnicode(tzname[-1].value) if tzname else None,
-        rrules=[localUntil(line.value, offsetfrom) for line in component.contents.get("rrule", ())],
-        rdates=rdates,
+        rules=[
+            read(line, lambda rule: YearlyRule(localUntil(rule, offsetfrom.value), start), "invalid-rule")
+            for line in component.contents.get("rrule", ())
+        ],
+        rdates=[onset for line in component.contents.get("rdate", ()) for onset in read(line, localList)],
     )
 
 
@@ -2318,12 +2360,32 @@ def isDuration(s):
     return (s.find("P") != -1) and (s.find("P") < 2)
 
 
+NOT_A_DATE = "expected a DATE, such as 20260131"
+NOT_A_DATE_TIME = "expected a DATE-TIME, such as 20260131T090000"
+
+
+def _readEach(texts, function):
+    """Return [function(text) for each text]; if there are several, an error says which one it's for."""
+    values = []
+    for text in texts:
+        try:
+            values.append(function(text))
+        except ValueError as e:
+            if len(texts) == 1:
+                raise
+            raise ValueError(f"{text!r:.40}: {e}") from e
+    return values
+
+
 def stringToDate(s, strict=False):
     if strict and not re.fullmatch(r"[0-9]{8}", s):
-        raise ParseError(f"'{s}' is not a valid DATE")
-    year = int(s[0:4])
-    month = int(s[4:6])
-    day = int(s[6:8])
+        raise InvalidValueError(NOT_A_DATE, code="invalid-date")
+    try:
+        year = int(s[0:4])
+        month = int(s[4:6])
+        day = int(s[6:8])
+    except ValueError as e:
+        raise ValueError(NOT_A_DATE) from e
     return datetime.date(year, month, day)
 
 
@@ -2332,7 +2394,7 @@ def stringToDateTime(s, tzinfo=None, strict=False):
     Returns datetime.datetime object.
     """
     if strict and not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z?", s):
-        raise ParseError(f"'{s}' is not a valid DATE-TIME")
+        raise InvalidValueError(NOT_A_DATE_TIME, code="invalid-date")
     if not strict:
         s = s.strip()
 
@@ -2345,10 +2407,12 @@ def stringToDateTime(s, tzinfo=None, strict=False):
         second = int(s[13:15])
         if len(s) > 15 and s[15] == "Z":
             tzinfo = getTzid("UTC")
-    except TypeError:
-        raise ParseError(f"'{s}' is not a valid DATE-TIME")
+    except TypeError as e:
+        raise InvalidValueError(f"'{s}' is not a valid DATE-TIME", code="invalid-date") from e
+    except ValueError as e:
+        raise ValueError(NOT_A_DATE_TIME) from e
     if strict and year == 0:
-        raise ParseError(f"'{s}' is not a valid DATE-TIME")
+        raise InvalidValueError("a DATE-TIME's year can't be 0", code="invalid-date")
     # Google Calendar has written a year of 0 in real feeds
     year = year or 2000
     if second == 60:
@@ -2380,7 +2444,7 @@ def stringToTextValues(s, listSeparator=",", charList=None, strict=False):
 
     def error(msg):
         if strict:
-            raise ParseError(msg)
+            raise InvalidValueError(msg, code="invalid-value")
         logging.error(msg)
 
     # vars which control state machine
@@ -2435,7 +2499,7 @@ def stringToTextValues(s, listSeparator=",", charList=None, strict=False):
 
         else:
             state = "error"
-            error("unknown state: '{state}' reached in {s}")
+            error(f"unknown state: '{state}' reached in {s}")
 
 
 def stringToDurations(s, strict=False):
@@ -2456,9 +2520,7 @@ def stringToDurations(s, strict=False):
         return sign * datetime.timedelta(weeks=week, days=day, hours=hour, minutes=minute, seconds=sec)
 
     def error(msg):
-        if strict:
-            raise ParseError(msg)
-        raise ParseError(msg)
+        raise InvalidValueError(msg, code="invalid-duration")
 
     # vars which control state machine
     charIterator = enumerate(s)
@@ -2496,7 +2558,7 @@ def stringToDurations(s, strict=False):
                 current = current + char  # update this part when updating "read field"
             else:
                 state = "error"
-                error("got unexpected character {char} reading in duration: {s}")
+                error(f"got unexpected character {char} reading in duration: {s}")
 
         elif state == "read field":
             if char in string.digits:
@@ -2551,7 +2613,7 @@ def stringToDurations(s, strict=False):
 
         else:
             state = "error"
-            error("unknown state: '{state}' reached in {s}")
+            error(f"unknown state: '{state}' reached in {s}")
 
 
 def parseDtstart(contentline, allowSignatureMismatch=False):
@@ -2569,17 +2631,27 @@ def parseDtstart(contentline, allowSignatureMismatch=False):
     elif valueParam == "DATE-TIME":
         try:
             return stringToDateTime(contentline.value, tzinfo)
-        except (ParseError, ValueError):
+        except (ParseError, ValueError) as e:
             if not allowSignatureMismatch:
                 raise
-            return stringToDate(contentline.value)
+            try:
+                return stringToDate(contentline.value)
+            except ValueError:
+                raise e from None
     return None
 
 
-def stringToPeriod(s, tzinfo=None):
+def _splitPeriod(s):
+    """Split a PERIOD into its start and its end or duration."""
     values = s.split("/")
-    start = stringToDateTime(values[0], tzinfo)
-    valEnd = values[1]
+    if len(values) < 2:
+        raise ValueError("expected a PERIOD, such as 20260131T090000Z/PT1H")
+    return values[0], values[1]
+
+
+def stringToPeriod(s, tzinfo=None):
+    valStart, valEnd = _splitPeriod(s)
+    start = stringToDateTime(valStart, tzinfo)
     if isDuration(valEnd):  # period-start = date-time "/" dur-value
         delta = stringToDurations(valEnd)[0]
         return start, delta
