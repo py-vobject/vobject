@@ -209,25 +209,15 @@ class TimezoneComponent(Component):
 
         Assumptions:
         - DST <-> Standard transitions occur on the hour
-        - never within a month of one another
-        - twice or fewer times a year
-        - never in the month of December
+        - never within a week of one another
         - DST always moves offset exactly one hour later
         - tzinfo classes dst method always treats times that could be in either
           offset as being in the later regime
-        """
 
-        def fromLastWeek(dt):
-            """
-            How many weeks from the end of the month dt is, starting from 1.
-            """
-            weekDelta = datetime.timedelta(weeks=1)
-            n = 1
-            current = dt + weekDelta
-            while current.month == dt.month:
-                n += 1
-                current += weekDelta
-            return n
+        A year whose transitions getTransition() can't tell, such as one with
+        more than two, gets an observance for each of them, and no rrule goes
+        through it.
+        """
 
         # lists of dictionaries defining rules which are no longer in effect
         completed = {"daylight": [], "standard": []}
@@ -238,24 +228,19 @@ class TimezoneComponent(Component):
         # rule may be based on nth week of the month or the nth from the last
         for year in range(start, end + 1):
             newyear = datetime.datetime(year, 1, 1)
-            for transitionTo in "daylight", "standard":
-                transition = getTransition(transitionTo, year, tzinfo)
+            transitions = {name: getTransition(name, year, tzinfo) for name in ("daylight", "standard")}
+            changes = getOffsetChanges(year, tzinfo)
+
+            if not transitionsCoverChanges(transitions.values(), changes, newyear):
+                writeIrregularYear(completed, working, changes, newyear, tzinfo if year == start else None)
+                continue
+
+            for transitionTo, transition in transitions.items():
                 oldrule = working[transitionTo]
 
                 if transition == newyear:
                     # transitionTo is in effect for the whole year
-                    rule = {
-                        "end": None,
-                        "start": newyear,
-                        "month": 1,
-                        "weekday": None,
-                        "hour": None,
-                        "plus": None,
-                        "minus": None,
-                        "name": tzinfo.tzname(newyear),
-                        "offset": tzinfo.utcoffset(newyear),
-                        "offsetfrom": tzinfo.utcoffset(newyear),
-                    }
+                    rule = allYearRule(newyear, tzinfo)
                     if oldrule is None:
                         # transitionTo was not yet in effect
                         working[transitionTo] = rule
@@ -270,21 +255,9 @@ class TimezoneComponent(Component):
                     # The offset can still change during the year without a
                     # DST transition, as when Moscow moved to +04 in 2011:
                     # end the rule in effect and start one at each change.
-                    for onset, offsetfrom, offset, name in getOffsetChanges(year, tzinfo):
+                    for change in (change for change in changes if change["samedst"]):
                         completed[transitionTo].append(dict(working[transitionTo], end=year))
-                        working[transitionTo] = {
-                            "end": None,
-                            "start": onset,
-                            "last": onset,
-                            "month": onset.month,
-                            "weekday": onset.weekday(),
-                            "hour": onset.hour,
-                            "name": name,
-                            "plus": int((onset.day - 1) / 7 + 1),
-                            "minus": fromLastWeek(onset),
-                            "offset": offset,
-                            "offsetfrom": offsetfrom,
-                        }
+                        working[transitionTo] = changeRule(**change)
                 elif transition is None:
                     # transitionTo is not in effect
                     if oldrule is not None:
@@ -294,29 +267,7 @@ class TimezoneComponent(Component):
                         working[transitionTo] = None
                 else:
                     # an offset transition was found
-                    try:
-                        old_offset = tzinfo.utcoffset(transition - twoHours)
-                        name = tzinfo.tzname(transition.replace(fold=1))
-                        offset = tzinfo.utcoffset(transition.replace(fold=1))
-                    except (pytz.AmbiguousTimeError, pytz.NonExistentTimeError):
-                        # guaranteed that tzinfo is a pytz timezone
-                        is_dst = transitionTo == "daylight"
-                        old_offset = tzinfo.utcoffset(transition - twoHours, is_dst=is_dst)
-                        name = tzinfo.tzname(transition, is_dst=is_dst)
-                        offset = tzinfo.utcoffset(transition, is_dst=is_dst)
-                    rule = {
-                        "end": None,  # None, or an integer year
-                        "start": transition,  # the datetime of transition
-                        "last": transition,
-                        "month": transition.month,
-                        "weekday": transition.weekday(),
-                        "hour": transition.hour,
-                        "name": name,
-                        "plus": int((transition.day - 1) / 7 + 1),  # nth week of the month
-                        "minus": fromLastWeek(transition),  # nth from last week
-                        "offset": offset,
-                        "offsetfrom": old_offset,
-                    }
+                    rule = transitionRule(transitionTo, transition, tzinfo)
 
                     if oldrule is None:
                         working[transitionTo] = rule
@@ -2779,20 +2730,23 @@ def getTransition(transitionTo, year, tzinfo):
 
 def getOffsetChanges(year, tzinfo):
     """
-    Find the changes of UTC offset in a year with no DST transition.
+    Find every change of UTC offset or DST in a year.
 
-    getTransition() only sees DST starting or ending, so it misses a zone
-    moving its offset while DST stays off (or on), as Moscow did in 2011
-    and 2014.  Return a list of (onset, offsetfrom, offset, name), one for
-    each change in year that leaves dst() as it was, where onset is the
-    naive local time in the old offset.  The offset is sampled weekly, so a
-    change undone within a week is missed.
+    getTransition() finds at most one start and one end of DST, so it misses a
+    zone moving its offset while DST stays off (or on), as Moscow did in 2011
+    and 2014, and any further transitions, as when Morocco pauses DST for
+    Ramadan.  Return a list of dictionaries, one for each change, where onset
+    is the naive local time in the old offset, dst is the new dst(), and
+    samedst is True if the change leaves dst() as it was.  The zone is sampled
+    weekly, so a change undone within a week is missed.  If the zone can't be
+    sampled, return an empty list.
     """
     second = datetime.timedelta(seconds=1)
     week = datetime.timedelta(weeks=1)
 
-    def offset_at(instant):
-        return instant.astimezone(tzinfo).utcoffset()
+    def state_at(instant):
+        local = instant.astimezone(tzinfo)
+        return local.utcoffset(), local.dst()
 
     def to_utc(local):
         return (local - tzinfo.utcoffset(local)).replace(tzinfo=datetime.timezone.utc)
@@ -2800,30 +2754,35 @@ def getOffsetChanges(year, tzinfo):
     changes = []
     try:
         newyear = datetime.datetime(year, 1, 1)
-        offsetfrom = tzinfo.utcoffset(newyear)
         low = to_utc(newyear)
-        if offset_at(low) != offsetfrom:
+        state = state_at(low)
+        if state[0] != tzinfo.utcoffset(newyear):
             # the offset at New Year isn't the one in effect
             return []
         end = to_utc(datetime.datetime(year + 1, 1, 1)) - second
         samples = [low + week * n for n in range(1, 53) if low + week * n < end]
         for sample in samples + [end]:
-            while offset_at(sample) != offsetfrom:
-                # bisect to the first second with a new offset
+            while state_at(sample) != state:
+                # bisect to the first second with a new state
                 high = sample
                 while high - low > second:
                     middle = low + (high - low) // 2
-                    if offset_at(middle) == offsetfrom:
+                    if state_at(middle) == state:
                         low = middle
                     else:
                         high = middle
-                changed = high.astimezone(tzinfo)
-                if changed.dst() == low.astimezone(tzinfo).dst():
-                    # DST starting or ending is left as it was, even in
-                    # December, where getTransition() doesn't look
-                    onset = high.replace(tzinfo=None) + offsetfrom
-                    changes.append((onset, offsetfrom, changed.utcoffset(), changed.tzname()))
-                offsetfrom = changed.utcoffset()
+                offset, dst = state_at(high)
+                changes.append(
+                    {
+                        "onset": high.replace(tzinfo=None) + state[0],
+                        "offsetfrom": state[0],
+                        "offset": offset,
+                        "name": high.astimezone(tzinfo).tzname(),
+                        "dst": dst,
+                        "samedst": dst == state[1],
+                    }
+                )
+                state = offset, dst
                 low = high
             low = sample
     except (ValueError, OverflowError, TypeError, pytz.AmbiguousTimeError, pytz.NonExistentTimeError):
@@ -2832,6 +2791,99 @@ def getOffsetChanges(year, tzinfo):
         # next New Year's midnight is ambiguous or doesn't exist
         return []
     return changes
+
+
+def changeRule(onset, offsetfrom, offset, name, **_):
+    """
+    A settzinfo() rule for the change of offset at onset, a naive local time.
+    """
+    week = datetime.timedelta(weeks=1)
+    fromLastWeek = 1
+    while (onset + week * fromLastWeek).month == onset.month:
+        fromLastWeek += 1
+    return {
+        "end": None,  # None, or an integer year
+        "start": onset,  # the datetime of transition
+        "last": onset,
+        "month": onset.month,
+        "weekday": onset.weekday(),
+        "hour": onset.hour,
+        "name": name,
+        "plus": int((onset.day - 1) / 7 + 1),  # nth week of the month
+        "minus": fromLastWeek,  # nth from last week
+        "offset": offset,
+        "offsetfrom": offsetfrom,
+    }
+
+
+def allYearRule(newyear, tzinfo):
+    """
+    A settzinfo() rule for the offset in effect at New Year.
+    """
+    return {
+        "end": None,
+        "start": newyear,
+        "month": 1,
+        "weekday": None,
+        "hour": None,
+        "plus": None,
+        "minus": None,
+        "name": tzinfo.tzname(newyear),
+        "offset": tzinfo.utcoffset(newyear),
+        "offsetfrom": tzinfo.utcoffset(newyear),
+    }
+
+
+def transitionRule(transitionTo, transition, tzinfo):
+    """
+    A settzinfo() rule for a transition found by getTransition().
+    """
+    try:
+        old_offset = tzinfo.utcoffset(transition - twoHours)
+        name = tzinfo.tzname(transition.replace(fold=1))
+        offset = tzinfo.utcoffset(transition.replace(fold=1))
+    except (pytz.AmbiguousTimeError, pytz.NonExistentTimeError):
+        # guaranteed that tzinfo is a pytz timezone
+        is_dst = transitionTo == "daylight"
+        old_offset = tzinfo.utcoffset(transition - twoHours, is_dst=is_dst)
+        name = tzinfo.tzname(transition, is_dst=is_dst)
+        offset = tzinfo.utcoffset(transition, is_dst=is_dst)
+    return changeRule(transition, old_offset, offset, name)
+
+
+def writeIrregularYear(completed, working, changes, newyear, tzinfo=None):
+    """
+    End settzinfo()'s rules in effect, and add a rule for each of a year's changes.
+
+    tzinfo is only given for the first year, which needs its first offset too.
+    """
+    for transitionTo, oldrule in working.items():
+        if oldrule is not None:
+            completed[transitionTo].append(dict(oldrule, end=newyear.year - 1))
+            working[transitionTo] = None
+    if tzinfo is not None:
+        transitionTo = "daylight" if tzinfo.dst(newyear) else "standard"
+        completed[transitionTo].append(dict(allYearRule(newyear, tzinfo), end=newyear.year))
+    for change in changes:
+        transitionTo = "daylight" if change["dst"] else "standard"
+        completed[transitionTo].append(dict(changeRule(**change), end=newyear.year))
+
+
+def transitionsCoverChanges(transitions, changes, newyear):
+    """
+    Whether getTransition()'s results for a year tell all of its changes.
+
+    Changes that leave dst() as it was only count in a year in which DST also
+    starts or ends, because settzinfo() handles them itself in other years.
+    """
+    if all(change["samedst"] for change in changes):
+        return True
+    found = sorted(transition for transition in transitions if transition not in (None, newyear))
+    # getTransition() rounds to the hour, so the times can differ a little
+    day = datetime.timedelta(days=1)
+    return len(found) == len(changes) and all(
+        abs(transition - change["onset"]) < day for transition, change in zip(found, changes)
+    )
 
 
 def tzinfo_eq(tzinfo1, tzinfo2, startYear=None, endYear=None):

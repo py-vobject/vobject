@@ -536,6 +536,12 @@ More Details
   that aren't DST transitions, such as Moscow's move to +04 in 2011 and
   Almaty's to +05 in 2024.  They were left out, so for up to a year after
   such a change, times were read back with the old offset.
+* VTIMEZONEs generated from a time zone now include every transition of a
+  year with more than two, with one in December, or in which both DST and
+  standard time changed.  Some were left out, so times were read back with
+  a wrong offset, for example an hour off in Morocco from September 2026
+  (tzdata 2026f) to February 2027 and for part of every year from 2012 to
+  2019, in Egypt in 2010 and 2014, and in Paraguay in late 2024.
 * VTIMEZONEs generated from a time zone whose last DST change was on the
   fifth weekday of a month, such as Asia/Jerusalem's on 2030-03-29, now
   repeat it on the month's last weekday every year (`BYDAY=-1FR`).  It was
