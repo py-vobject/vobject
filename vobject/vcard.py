@@ -19,6 +19,7 @@ from .base import (
     registerBehavior,
     str_,
     strictReading,
+    unwritableValue,
 )
 from .errors import SerializationError, ValidationError
 from .icalendar import MultiTextBehavior, stringToTextValues
@@ -613,7 +614,10 @@ class VCard3_0(VCardBehavior):
             return None
         saved = []
         for line in obj.lines():
-            native = cls.nativeValueText(line)
+            try:
+                native = cls.nativeValueText(line)
+            except ValueError as e:
+                raise unwritableValue(line, e) from e
             if native is not None:
                 text, value_type = native
                 saved.append((line, line.value, line.params))
@@ -1201,10 +1205,11 @@ class VCard4_0(VCard3_0):
         for line in obj.lines():
             name = line.name.upper()
             if name in cls.singleProperties:
-                seen.setdefault(name, set()).add(cls.cardinalityKey(line))
-        for name, keys in seen.items():
-            if len(keys) > 1:
-                yield "error", "too-many", f"A vCard 4.0 card can have at most one {name}", None
+                seen.setdefault(name, {}).setdefault(cls.cardinalityKey(line), line)
+        for name, lines in seen.items():
+            if len(lines) > 1:
+                extra = list(lines.values())[1]
+                yield "error", "too-many", f"A vCard 4.0 card can have at most one {name}", extra
         kinds = [str(line.value).lower() for line in obj.contents.get("kind", [])]
         if "member" in obj.contents and "group" not in kinds:
             yield (

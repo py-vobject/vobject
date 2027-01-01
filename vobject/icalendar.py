@@ -44,10 +44,18 @@ from .base import (
     valueProblem,
 )
 from .deprecation import deprecated_names
-from .errors import InvalidValueError, NativeError, ParseError, RecurrenceError, ValidationError, VObjectError
+from .errors import VObjectError  # noqa: F401  # pylint: disable=unused-import
+from .errors import (
+    InvalidValueError,
+    NativeValueError,
+    ParseError,
+    RecurrenceError,
+    SerializationError,
+    ValidationError,
+)
 from .vtimezone import MONTH_DAYS, Observance, VTimezoneInfo, YearlyRule
 
-__getattr__ = deprecated_names(__name__, {"ValidateError": ValidationError})
+__getattr__ = deprecated_names(__name__, {"NativeError": NativeValueError, "ValidateError": ValidationError})
 
 # ------------------------------- Constants ------------------------------------
 DATENAMES = ("rdate", "exdate")
@@ -418,7 +426,7 @@ class TimezoneComponent(Component):
                 return toUnicode(tzinfo.tzname(dt))
 
         # There was no standard time in 2000!
-        raise VObjectError(f"Unable to guess TZID for tzinfo {tzinfo}", code="unknown-timezone")
+        raise SerializationError(f"Unable to guess TZID for tzinfo {tzinfo}", code="unknown-timezone")
 
     def __str__(self):
         return f"<VTIMEZONE | {getattr(self, 'tzid', 'No TZID')}>"
@@ -493,10 +501,104 @@ class RecurringComponent(Component):
             # PERIOD can be (datetime,datetime) or (datetime,duration)
             for start, end in line.value:
                 if not isinstance(end, (datetime.datetime, datetime.timedelta)):
-                    raise TypeError("Failed to convert PERIOD value")
+                    raise RecurrenceError(
+                        f"{line.name}: can't expand the period ({start!r:.60}, {end!r:.60})", code="invalid-date"
+                    )
                 addfunc(start)
         else:
-            raise TypeError("Failed to convert RDATE value")
+            raise RecurrenceError(f"{line.name}: not dates: {line.value!r:.80}", code="invalid-date")
+
+    @staticmethod
+    def _addRule(line, addfunc, dtstart):
+        """Add an RRULE or EXRULE to the rruleset."""
+        # a Ruby iCalendar library escapes semi-colons in rrules,
+        # so also remove any backslashes
+        value = line.value.replace("\\", "")
+        # If dtstart has no time zone, `until`
+        # shouldn't get one, either:
+        ignoretz = not isinstance(dtstart, datetime.datetime) or dtstart.tzinfo is None
+        # Only UNTIL is needed here, so leave out the BY* parts:
+        # with no dtstart, dateutil checks BYHOUR, BYMINUTE and
+        # BYSECOND against the current time, and would reject a
+        # rule like FREQ=HOURLY;INTERVAL=2;BYHOUR=10 at odd hours.
+        until_value = ";".join(pair for pair in value.split(";") if pair.split("=")[0].upper() in ("FREQ", "UNTIL"))
+        try:
+            until = rrule.rrulestr(until_value, ignoretz=ignoretz)._until
+        except ValueError:
+            # WORKAROUND: dateutil<=2.7.2 doesn't set the time zone
+            # of dtstart
+            if ignoretz:
+                raise
+            utc_now = datetime.datetime.now(datetime.timezone.utc)
+            until = rrule.rrulestr(until_value, dtstart=utc_now)._until
+
+        if until is not None and isinstance(dtstart, datetime.datetime):
+            # dateutil converts the UNTIL date to a datetime,
+            # check to see if the UNTIL parameter value was a date
+            vals = dict(pair.split("=") for pair in value.upper().split(";"))
+            if len(vals.get("UNTIL", "")) == 8:
+                until = datetime.datetime.combine(until.date(), dtstart.time())
+
+        if until is not None and isinstance(dtstart, datetime.datetime) and (until.tzinfo != dtstart.tzinfo):
+            # While RFC2445 says UNTIL MUST be UTC, Chandler allows
+            # floating recurring events, and uses floating UNTIL
+            # values. Also, some odd floating UNTIL but timezoned
+            # DTSTART values have shown up in the wild, so put
+            # floating UNTIL values DTSTART's timezone
+            if until.tzinfo is None:
+                until = until.replace(tzinfo=dtstart.tzinfo)
+
+            if dtstart.tzinfo is not None:
+                until = until.astimezone(dtstart.tzinfo)
+
+            # RFC2445 actually states that UNTIL must be a UTC
+            # value. Whilst the changes above work OK, one problem
+            # case is if DTSTART is floating but UNTIL is properly
+            # specified as UTC (or with a TZID). In that case
+            # dateutil will fail datetime comparisons. There is no
+            # easy solution to this as there is no obvious timezone
+            # (at this point) to do proper floating time offset
+            # comparisons. The best we can do is treat the UNTIL
+            # value as floating. This could mean incorrect
+            # determination of the last instance. The better
+            # solution here is to encourage clients to use COUNT
+            # rather than UNTIL when DTSTART is floating.
+            if dtstart.tzinfo is None:
+                until = until.replace(tzinfo=None)
+
+        value_without_until = ";".join(pair for pair in value.split(";") if pair.split("=")[0].upper() != "UNTIL")
+        rule = rrule.rrulestr(value_without_until, dtstart=dtstart, ignoretz=ignoretz)
+        _checkRecurrenceRule(rule, value)
+        rule._until = until
+
+        # add the rrule or exrule to the rruleset
+        addfunc(rule)
+
+    @staticmethod
+    def _addDtstart(name, rruleset, dtstart):
+        """Add an RDATE for dtstart, if the first RRULE or RDATE occurrence isn't it."""
+        # rlist = rruleset._rrule if name == 'rrule' else rruleset._rdate
+        try:
+            # dateutils does not work with all-day
+            # (datetime.date) items so we need to convert to a
+            # datetime.datetime (which is what dateutils
+            # does internally)
+            if not isinstance(dtstart, datetime.datetime):
+                adddtstart = datetime.datetime.fromordinal(dtstart.toordinal())
+            else:
+                adddtstart = dtstart
+
+            if name == "rrule":
+                if rruleset._rrule[-1][0] != adddtstart:
+                    rruleset.rdate(adddtstart)
+                    if rruleset._rrule[-1]._count is not None:
+                        rruleset._rrule[-1]._count -= 1
+            elif name == "rdate":
+                if rruleset._rdate[0] != adddtstart:
+                    rruleset.rdate(adddtstart)
+        except IndexError:
+            # it's conceivable that an rrule has 0 datetimes
+            pass
 
     def getrruleset(self, addRDate=False):
         """
@@ -510,7 +612,7 @@ class RecurringComponent(Component):
         created in these cases, and count isn't updated, so dateutil may list
         a spurious occurrence.
 
-        Raises ValueError for an invalid rule, including one with an INTERVAL
+        Raises RecurrenceError for an invalid rule, including one with an INTERVAL
         below 1, or a BYMONTH and BYMONTHDAY that never occur.  Other rules may
         have endless occurrences, or take long to find any.
         """
@@ -540,103 +642,23 @@ class RecurringComponent(Component):
                         logging.error("failed to find DUE at all.")
                         return None
 
-                if name in DATENAMES:
-                    self.get_rruleset_rdate_exdate(line, addfunc, dtstart)
-                elif name in RULENAMES:
-                    # a Ruby iCalendar library escapes semi-colons in rrules,
-                    # so also remove any backslashes
-                    value = line.value.replace("\\", "")
-                    # If dtstart has no time zone, `until`
-                    # shouldn't get one, either:
-                    ignoretz = not isinstance(dtstart, datetime.datetime) or dtstart.tzinfo is None
-                    # Only UNTIL is needed here, so leave out the BY* parts:
-                    # with no dtstart, dateutil checks BYHOUR, BYMINUTE and
-                    # BYSECOND against the current time, and would reject a
-                    # rule like FREQ=HOURLY;INTERVAL=2;BYHOUR=10 at odd hours.
-                    until_value = ";".join(
-                        pair for pair in value.split(";") if pair.split("=")[0].upper() in ("FREQ", "UNTIL")
-                    )
-                    try:
-                        until = rrule.rrulestr(until_value, ignoretz=ignoretz)._until
-                    except ValueError:
-                        # WORKAROUND: dateutil<=2.7.2 doesn't set the time zone
-                        # of dtstart
-                        if ignoretz:
-                            raise
-                        utc_now = datetime.datetime.now(datetime.timezone.utc)
-                        until = rrule.rrulestr(until_value, dtstart=utc_now)._until
-
-                    if until is not None and isinstance(dtstart, datetime.datetime):
-                        # dateutil converts the UNTIL date to a datetime,
-                        # check to see if the UNTIL parameter value was a date
-                        vals = dict(pair.split("=") for pair in value.upper().split(";"))
-                        if len(vals.get("UNTIL", "")) == 8:
-                            until = datetime.datetime.combine(until.date(), dtstart.time())
-
-                    if (
-                        until is not None
-                        and isinstance(dtstart, datetime.datetime)
-                        and (until.tzinfo != dtstart.tzinfo)
-                    ):
-                        # While RFC2445 says UNTIL MUST be UTC, Chandler allows
-                        # floating recurring events, and uses floating UNTIL
-                        # values. Also, some odd floating UNTIL but timezoned
-                        # DTSTART values have shown up in the wild, so put
-                        # floating UNTIL values DTSTART's timezone
-                        if until.tzinfo is None:
-                            until = until.replace(tzinfo=dtstart.tzinfo)
-
-                        if dtstart.tzinfo is not None:
-                            until = until.astimezone(dtstart.tzinfo)
-
-                        # RFC2445 actually states that UNTIL must be a UTC
-                        # value. Whilst the changes above work OK, one problem
-                        # case is if DTSTART is floating but UNTIL is properly
-                        # specified as UTC (or with a TZID). In that case
-                        # dateutil will fail datetime comparisons. There is no
-                        # easy solution to this as there is no obvious timezone
-                        # (at this point) to do proper floating time offset
-                        # comparisons. The best we can do is treat the UNTIL
-                        # value as floating. This could mean incorrect
-                        # determination of the last instance. The better
-                        # solution here is to encourage clients to use COUNT
-                        # rather than UNTIL when DTSTART is floating.
-                        if dtstart.tzinfo is None:
-                            until = until.replace(tzinfo=None)
-
-                    value_without_until = ";".join(
-                        pair for pair in value.split(";") if pair.split("=")[0].upper() != "UNTIL"
-                    )
-                    rule = rrule.rrulestr(value_without_until, dtstart=dtstart, ignoretz=ignoretz)
-                    _checkRecurrenceRule(rule, value)
-                    rule._until = until
-
-                    # add the rrule or exrule to the rruleset
-                    addfunc(rule)
-
-                if name in ["rrule", "rdate"] and addRDate:
-                    # rlist = rruleset._rrule if name == 'rrule' else rruleset._rdate
-                    try:
-                        # dateutils does not work with all-day
-                        # (datetime.date) items so we need to convert to a
-                        # datetime.datetime (which is what dateutils
-                        # does internally)
-                        if not isinstance(dtstart, datetime.datetime):
-                            adddtstart = datetime.datetime.fromordinal(dtstart.toordinal())
-                        else:
-                            adddtstart = dtstart
-
-                        if name == "rrule":
-                            if rruleset._rrule[-1][0] != adddtstart:
-                                rruleset.rdate(adddtstart)
-                                if rruleset._rrule[-1]._count is not None:
-                                    rruleset._rrule[-1]._count -= 1
-                        elif name == "rdate":
-                            if rruleset._rdate[0] != adddtstart:
-                                rruleset.rdate(adddtstart)
-                    except IndexError:
-                        # it's conceivable that an rrule has 0 datetimes
-                        pass
+                try:
+                    if name in DATENAMES:
+                        self.get_rruleset_rdate_exdate(line, addfunc, dtstart)
+                    else:
+                        self._addRule(line, addfunc, dtstart)
+                    if name in ["rrule", "rdate"] and addRDate:
+                        self._addDtstart(name, rruleset, dtstart)
+                except RecurrenceError as e:
+                    e.locate(line)
+                    raise
+                except (AttributeError, TypeError, ValueError, OverflowError) as e:
+                    raise RecurrenceError(
+                        f"{line.name}: can't expand {line.value!r:.80}: {e}",
+                        getattr(line, "lineNumber", None),
+                        code="invalid-rule" if name in RULENAMES else "invalid-date",
+                        property_name=line.name,
+                    ) from e
         return rruleset
 
     def setrruleset(self, rruleset):
@@ -844,8 +866,11 @@ class TextBehavior(behavior.Behavior):
                 value = line.value if isinstance(line.value, bytes) else line.value.encode("utf-8")
                 line.value = encodings.encodeTransfer(value, encodings.BASE64)
             elif isinstance(line.value, bytes):
-                raise TypeError(
-                    f"{line.name} value is bytes: set ENCODING=BASE64 and VALUE=BINARY, or give a URI string"
+                raise NativeValueError(
+                    f"{line.name} value is bytes: set ENCODING=BASE64 and VALUE=BINARY, or give a URI string",
+                    line.lineNumber,
+                    code="invalid-value",
+                    property_name=line.name,
                 )
             elif isTextValue(line):
                 line.value = backslashEscape(line.value)
@@ -945,8 +970,10 @@ class DateTimeBehavior(behavior.Behavior):
         if obj.value == "":
             return obj
         obj.value = obj.value
-        # we're cheating a little here, parseDtstart allows DATE
-        obj.value = parseDtstart(obj)
+        value = parseDtstart(obj)
+        if not isinstance(value, datetime.datetime):
+            raise ValueError("VALUE must be DATE-TIME")
+        obj.value = value
         if obj.value.tzinfo is None:
             obj.params["X-VOBJ-FLOATINGTIME-ALLOWED"] = ["TRUE"]
         if obj.params.get("TZID"):
@@ -1215,7 +1242,7 @@ class MultiDateBehavior(behavior.Behavior):
             return obj
         valueType, tzinfo, problem = cls._analyze(obj.value)
         if problem is not None:
-            raise NativeError(f"{obj.name}: {problem}", code="invalid-date", property_name=obj.name)
+            raise NativeValueError(f"{obj.name}: {problem}", code="invalid-date", property_name=obj.name)
 
         values = obj.value
         obj.isNative = False
@@ -1382,7 +1409,7 @@ class VCalendar2_0(VCalendarComponentBehavior):
                     findTzids(child, table)
 
         findTzids(obj, tzidsUsed)
-        oldtzids = [toUnicode(x.tzid.value) for x in getattr(obj, "vtimezone_list", [])]
+        oldtzids = [toUnicode(x.tzid.value) for x in getattr(obj, "vtimezone_list", []) if hasattr(x, "tzid")]
         for tzid in tzidsUsed:
             tzid = toUnicode(tzid)
             if tzid != "UTC" and tzid not in oldtzids:
@@ -1419,7 +1446,7 @@ class VCalendar2_0(VCalendarComponentBehavior):
         """
         Set implicit parameters, do encoding, return unicode string.
 
-        If validate is True, raise VObjectError if the line doesn't validate
+        If validate is True, raise ValidationError if the line doesn't validate
         after implicit parameters are generated.
 
         Default is to call base.defaultSerialize.
@@ -1453,16 +1480,8 @@ class VCalendar2_0(VCalendarComponentBehavior):
         if obj.useBegin:
             foldOneLine(outbuf, f"{groupString}BEGIN:{obj.name}", lineLength)
 
-        try:
-            first_props = [
-                s for s in cls.sortFirst if s in obj.contents and not isinstance(obj.contents[s][0], Component)
-            ]
-            first_components = [
-                s for s in cls.sortFirst if s in obj.contents and isinstance(obj.contents[s][0], Component)
-            ]
-        except VObjectError:
-            first_props = first_components = []
-            # first_components = []
+        first_props = [s for s in cls.sortFirst if s in obj.contents and not isinstance(obj.contents[s][0], Component)]
+        first_components = [s for s in cls.sortFirst if s in obj.contents and isinstance(obj.contents[s][0], Component)]
 
         prop_keys = sorted(
             list(
@@ -1512,14 +1531,14 @@ class VTimezone(VCalendarComponentBehavior):
     }
 
     @classmethod
-    def validate(cls, obj, raiseException, *args):
+    def validate(cls, obj, raiseException=False, *args, **kwargs):
         if not hasattr(obj, "tzid") or obj.tzid.value is None:
             if raiseException:
                 m = "VTIMEZONE components must contain a valid TZID"
                 raise ValidationError(m, code="missing-required", property_name="TZID")
             return False
         if "standard" in obj.contents or "daylight" in obj.contents:
-            return super(VTimezone, cls).validate(obj, raiseException, *args)
+            return super(VTimezone, cls).validate(obj, raiseException, *args, **kwargs)
         else:
             if raiseException:
                 m = "VTIMEZONE components must contain a STANDARD or a DAYLIGHT component"
@@ -1617,14 +1636,14 @@ class VEvent(RecurringBehavior):
     }
 
     @classmethod
-    def validate(cls, obj, raiseException, *args):
+    def validate(cls, obj, raiseException=False, *args, **kwargs):
         if "dtend" in obj.contents and "duration" in obj.contents:
             if raiseException:
                 m = "VEVENT components cannot contain both DTEND and DURATION components"
                 raise ValidationError(m, code="conflicting-properties", property_name="DURATION")
             return False
         else:
-            return super(VEvent, cls).validate(obj, raiseException, *args)
+            return super(VEvent, cls).validate(obj, raiseException, *args, **kwargs)
 
 
 registerBehavior(VEvent)
@@ -1676,14 +1695,14 @@ class VTodo(RecurringBehavior):
     }
 
     @classmethod
-    def validate(cls, obj, raiseException, *args):
+    def validate(cls, obj, raiseException=False, *args, **kwargs):
         if "due" in obj.contents and "duration" in obj.contents:
             if raiseException:
                 m = "VTODO components cannot contain both DUE and DURATION components"
                 raise ValidationError(m, code="conflicting-properties", property_name="DURATION")
             return False
         else:
-            return super(VTodo, cls).validate(obj, raiseException, *args)
+            return super(VTodo, cls).validate(obj, raiseException, *args, **kwargs)
 
 
 registerBehavior(VTodo)
@@ -1787,7 +1806,7 @@ class VAlarm(VCalendarComponentBehavior):
             obj.add("trigger").value = datetime.timedelta(0)
 
     @classmethod
-    def validate(cls, obj, raiseException, *args):
+    def validate(cls, obj, raiseException=False, *args, **kwargs):
         """
         # TODO
         if obj.contents.has_key('dtend') and obj.contents.has_key('duration'):
@@ -1796,7 +1815,7 @@ class VAlarm(VCalendarComponentBehavior):
                 raise ValidationError(m, code="conflicting-properties", property_name="DURATION")
             return False
         else:
-            return super(VEvent, cls).validate(obj, raiseException, *args)
+            return super(VEvent, cls).validate(obj, raiseException, *args, **kwargs)
         """
         return True
 
@@ -1834,14 +1853,14 @@ class VAvailability(VCalendarComponentBehavior):
     }
 
     @classmethod
-    def validate(cls, obj, raiseException, *args):
+    def validate(cls, obj, raiseException=False, *args, **kwargs):
         if "dtend" in obj.contents and "duration" in obj.contents:
             if raiseException:
                 m = "VAVAILABILITY components cannot contain both DTEND and DURATION components"
                 raise ValidationError(m, code="conflicting-properties", property_name="DURATION")
             return False
         else:
-            return super(VAvailability, cls).validate(obj, raiseException, *args)
+            return super(VAvailability, cls).validate(obj, raiseException, *args, **kwargs)
 
 
 registerBehavior(VAvailability)
@@ -1874,7 +1893,7 @@ class Available(RecurringBehavior):
     }
 
     @classmethod
-    def validate(cls, obj, raiseException, *args):
+    def validate(cls, obj, raiseException=False, *args, **kwargs):
         has_dtend = "dtend" in obj.contents
         has_duration = "duration" in obj.contents
         if has_dtend and has_duration:
@@ -1888,7 +1907,7 @@ class Available(RecurringBehavior):
                 raise ValidationError(m, code="missing-required")
             return False
         else:
-            return super(Available, cls).validate(obj, raiseException, *args)
+            return super(Available, cls).validate(obj, raiseException, *args, **kwargs)
 
 
 registerBehavior(Available)
@@ -1993,7 +2012,7 @@ class Trigger(behavior.Behavior):
         elif type(obj.value) is datetime.timedelta:
             return Duration.transformFromNative(obj)
         else:
-            raise NativeError("Native TRIGGER values must be timedelta or datetime", code="invalid-value")
+            raise NativeValueError("Native TRIGGER values must be timedelta or datetime", code="invalid-value")
 
 
 registerBehavior(Trigger)

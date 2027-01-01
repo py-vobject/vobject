@@ -4,7 +4,7 @@ The exceptions vobject raises for data it can't read, validate or write.
 The class says what a program might do about a problem, and ``code`` says what
 the problem is:
 
-- ``VObjectError``: the base class of the others.
+- ``VObjectError``: the base class of the others, to catch any of them.
 
   - ``ParseError``: the data can't be read.
 
@@ -15,7 +15,7 @@ the problem is:
   - ``ValidationError``: an object doesn't follow its format's rules.
   - ``SerializationError``: an object can't be written.
 
-    - ``NativeError``: because a property's Python value can't be converted.
+    - ``NativeValueError``: because a property's Python value can't be converted.
 
   - ``RecurrenceError``: a recurrence rule can't be expanded.  This is also a
     ``ValueError``.
@@ -41,11 +41,16 @@ codes, but don't change what one means:
   ``encoding-unknown``, ``line-break-not-allowed``,
   ``line-break-needs-quoted-printable``, ``non-ascii-needs-8bit``,
   ``needs-quoted-printable``.
-- ``unknown-timezone``, ``unknown-behavior``, and ``error`` for any other,
-  such as a wrong use of the API.
+- ``unknown-timezone`` (it has no name to write), and ``unknown-behavior`` (the
+  name given to ``newFromBehavior()``).
+- ``error``: an exception created without a code.  vobject's own have one.
 
-The classes can also be imported from ``vobject.base``, where they used to be
-defined.  ``ValidateError`` is the deprecated name of ``ValidationError``.
+A mistake that can only be in the calling code, such as setting ``note_list`` to
+something other than a list, raises one of Python's own exceptions instead.
+
+The classes can also be imported from ``vobject`` itself, and from
+``vobject.base``, where they used to be defined.  ``ValidateError`` is the deprecated name of ``ValidationError``,
+and ``NativeError`` of ``NativeValueError``.
 """
 
 from .deprecation import deprecated_names
@@ -111,7 +116,7 @@ class SerializationError(VObjectError):
     """An object that can't be written."""
 
 
-class NativeError(SerializationError):
+class NativeValueError(SerializationError):
     """A native Python value that can't be converted to the text to write."""
 
 
@@ -119,4 +124,4 @@ class RecurrenceError(VObjectError, ValueError):
     """A recurrence rule that can't be expanded."""
 
 
-__getattr__ = deprecated_names(__name__, {"ValidateError": ValidationError})
+__getattr__ = deprecated_names(__name__, {"NativeError": NativeValueError, "ValidateError": ValidationError})

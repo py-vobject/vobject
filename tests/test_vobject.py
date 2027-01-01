@@ -110,14 +110,12 @@ def test_contentline_parameter_setattr():
     assert "P4" in cl.params, True
     assert cl.params["P4"], ["P4V1", "P4V2"]
 
-    with pytest.raises(vobject.base.VObjectError) as error:
+    with pytest.raises(TypeError, match="p4_paramlist must be a list, not None; use p4_param = None"):
         cl.p4_paramlist = None
-    assert error.value.msg == "Cannot set standalone parameter using _paramlist suffix"
     assert cl.params["P4"] == ["P4V1", "P4V2"]
 
-    with pytest.raises(vobject.base.VObjectError) as error:
+    with pytest.raises(TypeError, match="p4_paramlist must be a list, not tuple; use p4_param"):
         cl.p4_paramlist = ("no", "nein", "non", "nyet")
-    assert error.value.msg == "Parameter list set to a non-list"
     assert cl.params["P4"] == ["P4V1", "P4V2"]
 
 
@@ -142,7 +140,7 @@ def test_contentline_parameter_delattr():
         del cl.p4_param
     assert error.value.args[0] == "P4"
 
-    with pytest.raises(vobject.base.VObjectError):
+    with pytest.raises(AttributeError, match="P3 has no values; use p3_param to delete it"):
         del cl.p3_paramlist
 
     del cl.p3_param

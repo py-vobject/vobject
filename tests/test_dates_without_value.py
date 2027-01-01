@@ -46,5 +46,5 @@ def test_other_invalid_values_are_still_rejected(value):
 
 
 def test_validation_still_rejects_it():
-    with pytest.raises(vobject.base.ValidateError):
+    with pytest.raises(vobject.base.ValidationError):
         vobject.readOne(event("EXDATE:20260202"), validate=True)

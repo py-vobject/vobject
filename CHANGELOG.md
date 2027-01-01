@@ -28,7 +28,7 @@ More Details
   * A VTIMEZONE is now added for the timezone of RDATE and EXDATE values
     set in code.
   * Mixed value types, or floating date-times mixed with ones in a
-    timezone other than UTC, raise `NativeError` (or `ValidateError` when
+    timezone other than UTC, raise `NativeValueError` (or `ValidationError` when
     validating).
   * `serialize()`, which validates by default, now rejects empty RDATE or
     EXDATE properties and periods in EXDATE; use `validate=False` to write
@@ -399,22 +399,38 @@ More Details
     give a time an hour out near changes that aren't between standard and
     daylight time.
 * The exceptions are defined in `vobject.errors`, and are more specific.
+  They're also in `vobject` itself, as in `except vobject.ParseError`.
   Importing them from `vobject.base` still works, and so does catching
   `ParseError` or `VObjectError`.
   * `InvalidValueError`, a `ParseError`, is for one property's value that can't
     be read, and `UnsupportedError`, also a `ParseError`, for data that vobject
     refuses, such as a VTIMEZONE with a `FREQ=SECONDLY` rule.
-  * `SerializationError` is for an object that can't be written.  `NativeError`
-    is now one of these.
+  * `SerializationError` is for an object that can't be written.
+    `NativeValueError`, for a Python value that can't be, is one of these.
   * `RecurrenceError` is for a recurrence rule that `getrruleset()` refuses.
     It's also a `ValueError`.
-  * `ValidateError` is now called `ValidationError`.  The old name still works,
-    but is deprecated.
+  * `ValidateError` is now called `ValidationError`, and `NativeError` is called
+    `NativeValueError`.  The old names still work, but are deprecated.
   * Each has a `code` for its kind of problem, such as `invalid-date`, and the
     `property_name`, if they're known.  `vobject.errors` lists the codes.
   * Messages say which value is wrong, instead of `In transformToNative,
     unhandled exception`, and give the line number of a problem in a VTIMEZONE.
     The original exception is the new one's `__cause__`.
+  * Errors that used to be of other types are now one of these: `getrruleset()`
+    raises `RecurrenceError` for any RRULE, EXRULE, RDATE or EXDATE it can't
+    expand, and writing a value of an unsuitable Python type, such as
+    `card.note.value = 5`, raises `NativeValueError`.  Writing an empty VTIMEZONE
+    raises `ValidationError`, not `AttributeError`.
+  * A property with a group where it can't have one, such as `item1.SUMMARY` in
+    a VEVENT, raises `ValidationError`, and `validate()` returns False for it
+    unless `raiseException` is set.
+  * A missing or repeated property, and a wrong `PROFILE`, have a line number.
+  * Mistakes in the calling code raise `TypeError` or `AttributeError` instead of
+    `VObjectError`: setting `x_paramlist` or `x_list` to something that isn't a
+    list, deleting the `_paramlist` of a parameter without a value, and
+    instantiating a `Behavior`.
+* `validate()` can be called without arguments on a VEVENT, VTODO, VTIMEZONE,
+  VALARM, VAVAILABILITY or AVAILABLE, instead of raising `TypeError`.
 * `getrruleset()` raises `RecurrenceError` for a rule with an `INTERVAL`
   below 1, or whose `BYMONTH` and `BYMONTHDAY` never occur, such as
   30 February.  dateutil could search for occurrences of these for seconds,

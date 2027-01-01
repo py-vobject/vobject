@@ -16,7 +16,7 @@ from .deprecation import deprecated_names
 # These are also part of this module's API: existing code imports them from here
 from .errors import (  # noqa: F401  # pylint: disable=unused-import
     InvalidValueError,
-    NativeError,
+    NativeValueError,
     ParseError,
     RecurrenceError,
     SerializationError,
@@ -26,7 +26,7 @@ from .errors import (  # noqa: F401  # pylint: disable=unused-import
 )
 from .linebuffer import LogicalLineBuffer
 
-__getattr__ = deprecated_names(__name__, {"ValidateError": ValidationError})
+__getattr__ = deprecated_names(__name__, {"NativeError": NativeValueError, "ValidateError": ValidationError})
 
 # Removed python 2 compatibility code : flake8 fixes
 basestring = (str, bytes)
@@ -120,7 +120,13 @@ class VBase:
 
     def validate(self, *args, **kwds):
         """Call the behavior's validate method, or return True."""
-        return self.behavior.validate(self, *args, **kwds) if self.behavior else True
+        if not self.behavior:
+            return True
+        try:
+            return self.behavior.validate(self, *args, **kwds)
+        except VObjectError as e:
+            e.locate(self)
+            raise
 
     def getChildren(self):
         """Return an iterable containing the contents of the object."""
@@ -199,10 +205,10 @@ class VBase:
             try:
                 return self.behavior.transformFromNative(self)
             except Exception as e:
-                if isinstance(e, NativeError):
+                if isinstance(e, NativeValueError):
                     e.locate(self)
                     raise
-                raise NativeError(
+                raise NativeValueError(
                     f"{self.name}: can't write a value of type {value_type} ({type(e).__name__}: {e})",
                     getattr(self, "lineNumber", None),
                     code=getattr(e, "code", self.behavior.invalidValueCode),
@@ -245,7 +251,7 @@ class VBase:
         vCard 3.0 cards and for vCard 2.1 values without a CHARSET, instead
         of UTF-8.  It must be ASCII-compatible (ValueError otherwise), and
         doesn't apply to vCard 4.0 or iCalendar, which are UTF-8: there it's
-        ignored, or raises ValueError when validate is True.
+        ignored, or raises ValidationError when validate is True.
 
         Use self.behavior.serialize if behavior exists.
 
@@ -405,8 +411,8 @@ def objectCharset(behavior, charset, validate):
     """
     Return the object charset to use for serializing with behavior: charset
     if it applies (vCard 2.1 or 3.0), else None.  Raises ValueError for a
-    charset that isn't ASCII-compatible, or, when validate is True, one
-    given for an object it doesn't apply to.
+    charset that isn't ASCII-compatible, and ValidationError, when validate is
+    True, for one given for an object it doesn't apply to.
     """
     if charset is None:
         return None
@@ -414,7 +420,12 @@ def objectCharset(behavior, charset, validate):
     if charsetAppliesTo(getattr(behavior, "name", ""), getattr(behavior, "versionString", None)):
         return charset
     if validate:
-        raise ValueError(f"charset= doesn't apply to {getattr(behavior, 'name', 'this object')}, which is UTF-8")
+        name = getattr(behavior, "name", None)
+        raise ValidationError(
+            f"charset= doesn't apply to {name or 'this object'}, which is UTF-8",
+            code="charset-not-allowed",
+            property_name=name,
+        )
     return None
 
 
@@ -555,11 +566,15 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
                 self.params[stripped_name] = [value]
         elif name.endswith("_paramlist"):
             if value is None:
-                raise VObjectError("Cannot set standalone parameter using _paramlist suffix")
+                raise TypeError(
+                    f"{name} must be a list, not None; use {name[:-4]} = None for a parameter without a value"
+                )
             if type(value) is list:
                 self.params[toVName(name, 10, True)] = value
             else:
-                raise VObjectError("Parameter list set to a non-list")
+                raise TypeError(
+                    f"{name} must be a list, not {type(value).__name__}; use {name[:-4]} to set a single value"
+                )
         else:
             prop = getattr(self.__class__, name, None)
             if isinstance(prop, property):
@@ -580,7 +595,7 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
         elif name.endswith("_paramlist"):
             stripped_name = toVName(name, 10, True)
             if stripped_name in self.singletonparams:
-                raise VObjectError("Cannot delete standalone parameter using _paramlist suffix")
+                raise AttributeError(f"{stripped_name} has no values; use {name[:-4]} to delete it")
             try:
                 del self.params[stripped_name]
             except KeyError:
@@ -646,6 +661,8 @@ class Component(VBase):
     def __init__(self, name=None, *args, **kwds):
         super().__init__(*args, **kwds)
         self.contents = {}
+        # Of its BEGIN line, if it was read
+        self.lineNumber = None
         if name:
             self.name = name.upper()
             self.useBegin = True
@@ -675,6 +692,7 @@ class Component(VBase):
 
         self.name = copyit.name
         self.useBegin = copyit.useBegin
+        self.lineNumber = copyit.lineNumber
 
     def setProfile(self, name):
         """
@@ -685,8 +703,10 @@ class Component(VBase):
         if self.name or self.useBegin:
             if self.name == name:
                 return
-            raise VObjectError(
-                "This component already has a PROFILE or uses BEGIN.", code="invalid-profile", property_name="PROFILE"
+            raise ParseError(
+                f"PROFILE is {name!r:.80}, but this component already has a PROFILE or uses BEGIN: it's a {self.name}",
+                code="invalid-profile",
+                property_name="PROFILE",
             )
         self.name = name.upper()
 
@@ -739,7 +759,9 @@ class Component(VBase):
                     name = name[:-5]
                 self.contents[toVName(name)] = value
             elif name.endswith("_list"):
-                raise VObjectError("Component list set to a non-list")
+                raise TypeError(
+                    f"{name} must be a list, not {type(value).__name__}; set {name[:-5]} to replace it with one value"
+                )
             else:
                 self.contents[toVName(name)] = [value]
         else:
@@ -915,6 +937,16 @@ def valueProblem(obj, cause):
         return f"{msg}: {cause}"
     # Not one of the usual problems, so its type may matter
     return f"{msg}: {type(cause).__name__}: {cause}"
+
+
+def unwritableValue(line, cause=None):
+    """Return the NativeValueError to raise because line's Python value has an unsuitable type, or made cause be raised."""
+    msg = f"{line.name}: can't write {line.value!r:.80}, a value of type {type(line.value).__name__}"
+    if isinstance(line.value, bytes):
+        msg += ", unless ENCODING says how"
+    if isinstance(cause, ValueError):
+        msg += f": {cause}"
+    return NativeValueError(msg, line.lineNumber, code="invalid-value", property_name=line.name)
 
 
 def unreadableValue(obj, cause, code="invalid-value"):
@@ -1379,7 +1411,10 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
             obj.encoded = False
         startedEncoded = obj.encoded
         if obj.behavior and not startedEncoded:
-            obj.behavior.encode(obj)
+            try:
+                obj.behavior.encode(obj)
+            except (AttributeError, TypeError, ValueError) as e:
+                raise unwritableValue(obj, e) from e
 
         s = io.StringIO()
 
@@ -1545,7 +1580,7 @@ def readComponents(
     input: it's used for vCard 3.0 cards, and for vCard 2.1 values without
     their own CHARSET, before UTF-8.  It must be ASCII-compatible
     (ValueError otherwise).  For vCard 4.0 and iCalendar, which are UTF-8,
-    it's ignored, or raises ValueError when validate is True.  It's ignored
+    it's ignored, or raises ValidationError when validate is True.  It's ignored
     for str input, which is already text.
     """
     if charset is not None:
@@ -1559,7 +1594,12 @@ def readComponents(
             if charsetAppliesTo(component.name, version):
                 object_charset = charset
             elif validate:
-                raise ValueError(f"charset= doesn't apply to {component.name} {version or ''}, which is UTF-8")
+                raise ValidationError(
+                    " ".join(filter(None, ["charset= doesn't apply to", component.name, version])) + ", which is UTF-8",
+                    component.lineNumber,
+                    code="charset-not-allowed",
+                    property_name=component.name,
+                )
         encodings.decodeComponent(component, from_str, fallback_charsets, strict=validate, charset=object_charset)
 
     try:  # pylint: disable=too-many-nested-blocks
@@ -1587,11 +1627,17 @@ def readComponents(
                         n,
                         code="nested-too-deeply",
                     )
-                stack.push(Component(vline.value, group=vline.group))
+                component = Component(vline.value, group=vline.group)
+                component.lineNumber = n
+                stack.push(component)
             elif vline.name == "PROFILE":
                 if not stack.top():
                     stack.push(Component())
-                stack.top().setProfile(vline.value)
+                try:
+                    stack.top().setProfile(vline.value)
+                except ParseError as e:
+                    e.locate(vline)
+                    raise
             elif vline.name == "END":
                 if len(stack) == 0:
                     raise ParseError(
@@ -1714,7 +1760,7 @@ def newFromBehavior(name, id_=None):
     name = name.upper()
     behavior = getBehavior(name, id_)
     if behavior is None:
-        raise VObjectError(f"No behavior found named {name}", code="unknown-behavior")
+        raise VObjectError(f"unknown component or property name {name!r:.80}", code="unknown-behavior")
     if behavior.isComponent:
         obj = Component(name)
     else:
