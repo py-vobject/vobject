@@ -3,7 +3,7 @@ import datetime
 import pytest
 
 import vobject
-from vobject.base import ParseError, ValidateError
+from vobject.base import ParseError, ValidationError
 from vobject.icalendar import stringToDateTime
 
 
@@ -24,7 +24,7 @@ def test_strict_datetime_rejects_values_permissive_mode_accepts(value):
     assert isinstance(stringToDateTime(value), datetime.datetime)
 
     source = _calendar_with(f"DTSTART:{value}")
-    with pytest.raises(ValidateError, match="DTSTART"):
+    with pytest.raises(ValidationError, match="DTSTART"):
         vobject.readOne(source, validate=True, transform=False)
     assert isinstance(vobject.readOne(source).vevent.dtstart.value, datetime.datetime)
 
@@ -41,7 +41,7 @@ def test_strict_datetime_rejects_values_permissive_mode_accepts(value):
     ],
 )
 def test_strict_calendar_rejects_invalid_date_values(property_line):
-    with pytest.raises(ValidateError):
+    with pytest.raises(ValidationError):
         vobject.readOne(_calendar_with(property_line), validate=True, transform=False)
 
 

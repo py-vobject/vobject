@@ -5,7 +5,7 @@ import re
 import pytest
 
 import vobject
-from vobject.base import ValidateError
+from vobject.base import ValidationError
 from vobject.vcard import Address, Name
 
 N_9554 = "N:Stevenson;John;Philip,Paul;Dr.;Jr.,M.D.,A.C.P.;;Jr."  # RFC 9554 sec. 2.2
@@ -88,7 +88,7 @@ def test_extra_components_kept():
     assert card.n.value.generation == "g"
     assert card.n.value.extra == [["h", "i"], "j"]
     assert _lines(card, "N", validate=False, conform=False) == ["N:a;b;c;d;e;f;g;h,i;j"]
-    with pytest.raises(ValidateError, match="N has 9 components, but vCard 4.0 allows at most 7"):
+    with pytest.raises(ValidationError, match="N has 9 components, but vCard 4.0 allows at most 7"):
         card.serialize(conform=False)
     assert _lines(card, "N") == ["N:a;b;c;d;e;f;g"]  # conform leaves them out
     assert card.n.value.extra == [["h", "i"], "j"]
@@ -120,9 +120,9 @@ def test_older_versions_keep_and_report(version, line):
     card = _card(line, version=version)
     name = line.split(":")[0]
     assert _lines(card, name, validate=False, conform=False) == [line]
-    with pytest.raises(ValidateError, match=f"{name} has .* components, but vCard {version} allows at most"):
+    with pytest.raises(ValidationError, match=f"{name} has .* components, but vCard {version} allows at most"):
         card.serialize(conform=False)
-    with pytest.raises(ValidateError):
+    with pytest.raises(ValidationError):
         _card(line, version=version).behavior.validate(_card(line, version=version), raiseException=True)
     limit = {"N": 5, "ADR": 7}[name]
     assert _lines(_card(line, version=version), name) == [";".join(line.split(";")[:limit])]
@@ -182,7 +182,7 @@ def test_4_0_eighth_component_is_room():
 @pytest.mark.parametrize("version", ["3.0", "2.1"])
 def test_reading_strictly_reports_extra_components(version):
     card = f"BEGIN:VCARD\r\nVERSION:{version}\r\nFN:x\r\nN:x;;;;\r\n{GOOGLE_ADR}\r\nEND:VCARD\r\n"
-    with pytest.raises(ValidateError, match=f"ADR has 8 components, but vCard {version} allows at most 7"):
+    with pytest.raises(ValidationError, match=f"ADR has 8 components, but vCard {version} allows at most 7"):
         vobject.readOne(card, validate=True)
     assert vobject.readOne(card).adr.value.extra  # read leniently by default
 
@@ -207,7 +207,7 @@ def test_4_0_reading_strictly(line, error):
     if error is None:
         vobject.readOne(card, validate=True)
     else:
-        with pytest.raises(ValidateError, match=re.escape(error)):
+        with pytest.raises(ValidationError, match=re.escape(error)):
             vobject.readOne(card, validate=True)
     vobject.readOne(card).serialize(validate=False)  # read leniently by default
 

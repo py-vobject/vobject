@@ -3,7 +3,7 @@ import datetime
 import pytest
 
 import vobject
-from vobject.base import ValidateError
+from vobject.base import ValidationError
 
 
 @pytest.mark.parametrize("name", ["RDATE", "EXDATE"])
@@ -14,7 +14,7 @@ def test_empty_recurrence_date_is_ignored_only_in_permissive_mode(name):
         "DTSTART:20260101T090000\r\nRRULE:FREQ=DAILY;COUNT=2\r\n"
         f"{name}:\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
     )
-    with pytest.raises(ValidateError, match=name):
+    with pytest.raises(ValidationError, match=name):
         vobject.readOne(source, validate=True)
 
     event = vobject.readOne(source).vevent

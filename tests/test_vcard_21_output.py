@@ -3,7 +3,7 @@
 import pytest
 
 import vobject
-from vobject.base import ValidateError, VObjectError
+from vobject.base import ValidationError, VObjectError
 
 
 def _card(version="2.1", *lines):
@@ -140,7 +140,7 @@ def test_not_conforming_writes_non_ascii_as_it_is():
     card = _built()
     card.add("note").value = "Café"
     assert _lines(card, "NOTE", conform=False, validate=False) == ["NOTE:Café"]
-    with pytest.raises(ValidateError, match="non-ASCII"):
+    with pytest.raises(ValidationError, match="non-ASCII"):
         card.serialize(conform=False)
 
 
@@ -172,7 +172,7 @@ def test_validate_2_1_text(value, message):
     card = _built()
     card.add("note").value = value
     assert not card.validate()
-    with pytest.raises(ValidateError, match=message):
+    with pytest.raises(ValidationError, match=message):
         card.validate(raiseException=True)
     card.serialize()  # conforming fixes both
 

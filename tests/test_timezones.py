@@ -290,14 +290,14 @@ def test_vtimezone_without_observances_serialize():
     observance; validate=False writes the VTIMEZONE back unchanged.
     """
     cal = vobject.readOne(VTIMEZONE_WITHOUT_OBSERVANCES)
-    with pytest.raises(vobject.base.ValidateError, match="STANDARD or a DAYLIGHT"):
+    with pytest.raises(vobject.base.ValidationError, match="STANDARD or a DAYLIGHT"):
         cal.serialize()
     assert "BEGIN:VTIMEZONE\r\nTZID:Europe/Amsterdam\r\nEND:VTIMEZONE\r\n" in cal.serialize(validate=False)
 
 
 def test_vtimezone_without_observances_validate():
     """Parsing with validate=True rejects a VTIMEZONE without observances."""
-    with pytest.raises(vobject.base.ValidateError, match="STANDARD or a DAYLIGHT"):
+    with pytest.raises(vobject.base.ValidationError, match="STANDARD or a DAYLIGHT"):
         vobject.readOne(VTIMEZONE_WITHOUT_OBSERVANCES, validate=True)
 
 

@@ -128,7 +128,7 @@ def test_text_and_other_values_unchanged():
 
 
 def test_whole_minute_offsets_only():
-    with pytest.raises(ValueError, match="whole minutes"):
+    with pytest.raises(VObjectError, match="whole minutes"):
         _card("4.0", "tz", datetime.timedelta(hours=-5, seconds=30)).serialize()
 
 

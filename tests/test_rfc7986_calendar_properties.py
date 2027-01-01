@@ -109,7 +109,7 @@ def test_bytes_need_base64(name):
     event.add("dtstart").value = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
     line = event.add(name.lower())
     line.value = b"\x01\x02"
-    with pytest.raises(TypeError, match=name):
+    with pytest.raises(vobject.base.NativeValueError, match=name):
         cal.serialize()
 
     line.encoding_param = "BASE64"
@@ -176,7 +176,7 @@ def _event(line):
 )
 def test_escaped_uri_rejected_when_strict(text):
     """A URI can't contain a backslash: strict reading rejects it, lenient reading repairs it."""
-    with pytest.raises(vobject.base.ValidateError, match="a URI can't contain a backslash"):
+    with pytest.raises(vobject.base.ValidationError, match="a URI can't contain a backslash"):
         vobject.readOne(text, validate=True)
     assert "?a=1\\" not in vobject.readOne(text).serialize()
 
@@ -201,7 +201,7 @@ def test_invalid_base64_kept_unless_strict(name):
     cal = vobject.readOne(text)
     assert getattr(cal.vevent, name.lower()).value == "AAECA"
     assert f"{name};ENCODING=BASE64;VALUE=BINARY:AAECA" in cal.serialize()
-    with pytest.raises(vobject.base.ValidateError, match="invalid base64"):
+    with pytest.raises(vobject.base.ValidationError, match="invalid base64"):
         vobject.readOne(text, validate=True)
 
 

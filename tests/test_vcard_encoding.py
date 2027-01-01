@@ -3,7 +3,7 @@
 import pytest
 
 import vobject
-from vobject.base import ValidateError
+from vobject.base import ValidationError
 
 
 def _vcard(version, *lines):
@@ -47,7 +47,7 @@ def test_base64_spelling_validate(version, params, valid, written):
     assert card.photo.value == b"hello"
     assert card.validate() is valid
     if not valid:
-        with pytest.raises(ValidateError) as info:
+        with pytest.raises(ValidationError) as info:
             card.validate(raiseException=True)
         assert info.value.lineNumber == 5
         assert "isn't allowed on PHOTO in vCard " + version in str(info.value)
@@ -59,7 +59,7 @@ def test_base64_spelling_read_strictly(version, params, valid, written):
     if valid:
         vobject.readOne(text, validate=True)
     else:
-        with pytest.raises(ValidateError):
+        with pytest.raises(ValidationError):
             vobject.readOne(text, validate=True)
 
 
@@ -77,7 +77,7 @@ def test_base64_spelling_not_conformed(version, params, valid, written):
     if valid:
         assert _lines(card, "PHOTO", conform=False) == [f"PHOTO;{params}:{PHOTO}"]
     else:
-        with pytest.raises(ValidateError):
+        with pytest.raises(ValidationError):
             card.serialize(conform=False)
 
 
@@ -102,21 +102,21 @@ def test_quoted_printable(params):
     assert _lines(card, "NOTE") == [f"NOTE;{params}:a=3Db"]
 
     card = vobject.readOne(_vcard("3.0", f"NOTE;{params}:a=3Db"))
-    with pytest.raises(ValidateError, match="write the value without a transfer encoding"):
+    with pytest.raises(ValidationError, match="write the value without a transfer encoding"):
         card.validate(raiseException=True)
     assert _lines(card, "NOTE") == ["NOTE:a=b"]
 
 
 def test_unknown_encoding_is_invalid_and_kept():
     card = vobject.readOne(_vcard("3.0", "NOTE;ENCODING=X-FOO:abc"))
-    with pytest.raises(ValidateError, match="unknown ENCODING=X-FOO"):
+    with pytest.raises(ValidationError, match="unknown ENCODING=X-FOO"):
         card.validate(raiseException=True)
     assert _lines(card, "NOTE", validate=False) == ["NOTE;ENCODING=X-FOO:abc"]
 
 
 def test_conflicting_encodings_are_invalid():
     card = vobject.readOne(_vcard("2.1", "NOTE;ENCODING=BASE64;ENCODING=QUOTED-PRINTABLE:abc"))
-    with pytest.raises(ValidateError, match="conflicting ENCODING"):
+    with pytest.raises(ValidationError, match="conflicting ENCODING"):
         card.validate(raiseException=True)
 
 
@@ -138,7 +138,7 @@ def test_serialize_leaves_card_unchanged_when_check_fails():
     """The changes are undone even if validating the result fails."""
     card = vobject.readOne(_vcard("3.0", f"PHOTO;BASE64:{PHOTO}", "NOTE;ENCODING=X-FOO:abc"))
     before = _state(card)
-    with pytest.raises(ValidateError):
+    with pytest.raises(ValidationError):
         card.serialize()
     assert _state(card) == before
 
@@ -196,7 +196,7 @@ def test_empty_encoding_is_none(version):
     assert card.note.value == "hello"
     assert _lines(card, "NOTE") == ["NOTE:hello"]
     assert card.note.params["ENCODING"] == [""]  # put back afterwards
-    with pytest.raises(ValidateError, match="NOTE has an empty ENCODING; leave it out"):
+    with pytest.raises(ValidationError, match="NOTE has an empty ENCODING; leave it out"):
         card.serialize(conform=False)
     assert _lines(card, "NOTE", conform=False, validate=False) == ["NOTE;ENCODING=:hello"]
 
@@ -217,7 +217,7 @@ def test_invalid_base64_kept_unless_strict(version, params, written):
     card = vobject.readOne(text)
     assert card.photo.value == "AAECA"
     assert _lines(card, "PHOTO") == [f"PHOTO;{written}:AAECA"]
-    with pytest.raises(ValidateError, match="PHOTO: invalid base64"):
+    with pytest.raises(ValidationError, match="PHOTO: invalid base64"):
         vobject.readOne(text, validate=True)
 
 
