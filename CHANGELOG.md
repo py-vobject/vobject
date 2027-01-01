@@ -159,12 +159,13 @@ More Details
 * Setting `rruleset` (`setrruleset()`) keeps a rule's `BYHOUR`, `BYMINUTE`
   and `BYSECOND`, which were dropped: `FREQ=DAILY;BYHOUR=9,17` was written
   as `FREQ=DAILY`, one occurrence a day at DTSTART's time.
-* Setting `rruleset` (`setrruleset()`) keeps a `BYMONTHDAY` or `BYMONTH`
-  that matches DTSTART when the rule has other BY parts, which were
+* Setting `rruleset` (`setrruleset()`) keeps a `BYDAY`, `BYMONTHDAY` or
+  `BYMONTH` that matches DTSTART when it's part of the rule, which were
   dropped: Friday the 13th (`FREQ=MONTHLY;BYDAY=FR;BYMONTHDAY=13`) was
   written as `FREQ=MONTHLY;BYDAY=FR`, every Friday, and
   `FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=5` as `FREQ=YEARLY;BYMONTHDAY=5`,
-  the 5th of every month.
+  the 5th of every month.  `FREQ=YEARLY;BYMONTHDAY=5` itself, with a
+  DTSTART on the 5th, was written as `FREQ=YEARLY`, once a year.
 * UTC offsets with seconds, such as a historical local mean time of
   +00:20:34, are written with their seconds (`+002034`) in generated
   VTIMEZONEs instead of being cut to `+0020`; an offset that RFC 5545

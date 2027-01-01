@@ -690,13 +690,17 @@ class RecurringComponent(Component):
                         values["UNTIL"] = [untilSerialize(rule._until)]
 
                     days = []
-                    if rule._byweekday is not None and (
-                        rrule.WEEKLY != rule._freq
-                        or len(rule._byweekday) != 1
-                        or rule._dtstart.weekday() != rule._byweekday[0]
-                    ):
-                        # ignore byweekday if freq is WEEKLY and day correlates
-                        # with dtstart because it was automatically set by dateutil
+                    # dateutil fills in BYDAY for WEEKLY from dtstart only when
+                    # none of these other parts is given
+                    weekdayFromDtstart = (
+                        rule._freq == rrule.WEEKLY
+                        and rule._byweekday == (rule._dtstart.weekday(),)
+                        and not rule._bymonthday
+                        and not rule._bynmonthday
+                        and rule._byyearday is None
+                        and rule._byweekno is None
+                    )
+                    if rule._byweekday is not None and not weekdayFromDtstart:
                         days.extend(WEEKDAYS[n] for n in rule._byweekday)
 
                     if rule._bynweekday is not None:
@@ -707,7 +711,9 @@ class RecurringComponent(Component):
 
                     # dateutil fills in BYMONTHDAY (and, for YEARLY, BYMONTH)
                     # from dtstart only when none of BYDAY, BYMONTHDAY,
-                    # BYYEARDAY and BYWEEKNO is given
+                    # BYYEARDAY and BYWEEKNO is given.  For YEARLY it always
+                    # fills in both, so without a BYMONTH the rule gave its own
+                    # BYMONTHDAY, meaning that day of every month.
                     filledFromDtstart = (
                         rule._freq <= rrule.MONTHLY
                         and rule._bymonthday == (rule._dtstart.day,)
@@ -716,6 +722,7 @@ class RecurringComponent(Component):
                         and not rule._bynweekday
                         and rule._byyearday is None
                         and rule._byweekno is None
+                        and not (rule._freq == rrule.YEARLY and rule._bymonth is None)
                     )
 
                     if rule._bymonthday is not None and len(rule._bymonthday) > 0 and not filledFromDtstart:
