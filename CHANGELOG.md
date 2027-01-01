@@ -590,6 +590,10 @@ More Details
   is; the text, cut to 100 characters, is logged at DEBUG (#265).
 * Durations with hours and seconds but no minutes are written with `0M`,
   as RFC 5545 requires: `PT1H0M5S` instead of `PT1H5S`.
+* `X-VOBJ-FLOATINGTIME-ALLOWED=TRUE`, a note vobject keeps for itself, is no
+  longer written on a CREATED, LAST-MODIFIED, DTSTAMP, COMPLETED or TRIGGER
+  without a time zone.  It was added when a calendar was read and written, or
+  written twice.
 
 
 vobject 0.9.10 released

@@ -895,7 +895,7 @@ class DateTimeBehavior(behavior.Behavior):
         RFC2445 allows times without time zone information, "floating times"
         in some properties.  Mostly, this isn't what you want, but when parsing
         a file, real floating times are noted by setting to 'TRUE' the
-        X-VOBJ-FLOATINGTIME-ALLOWED parameter.
+        X-VOBJ-FLOATINGTIME-ALLOWED parameter.  It isn't written.
         """
         if obj.isNative:
             return obj
@@ -922,6 +922,7 @@ class DateTimeBehavior(behavior.Behavior):
         """
         if obj.isNative:
             obj.isNative = False
+            obj.params.pop("X-VOBJ-FLOATINGTIME-ALLOWED", None)
             tzid = TimezoneComponent.registerTzinfo(obj.value.tzinfo)
             obj.value = dateTimeToString(obj.value, cls.forceUTC)
             if not cls.forceUTC and tzid is not None:
@@ -1939,6 +1940,7 @@ class Trigger(behavior.Behavior):
 
     @staticmethod
     def transformFromNative(obj):
+        obj.params.pop("X-VOBJ-FLOATINGTIME-ALLOWED", None)
         if type(obj.value) is datetime.datetime:
             obj.value_param = "DATE-TIME"
             return UTCDateTimeBehavior.transformFromNative(obj)
