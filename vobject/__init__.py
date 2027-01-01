@@ -79,6 +79,16 @@ VObject Overview
 from . import icalendar, vcard
 from .base import newFromBehavior, readComponents, readOne
 from .deprecation import VObjectDeprecationWarning, deprecation_warnings
+from .errors import (
+    InvalidValueError,
+    NativeValueError,
+    ParseError,
+    RecurrenceError,
+    SerializationError,
+    UnsupportedError,
+    ValidationError,
+    VObjectError,
+)
 
 # Package version
 VERSION = "1.0.0"

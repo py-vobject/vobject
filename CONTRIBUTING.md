@@ -69,6 +69,23 @@ yourself).
    tox -p
    ```
 
+Raising Exceptions
+------------------
+If the cause could be in the data, raise one of the classes in
+`vobject.errors`.  If only the calling code can be wrong, such as an
+argument of the wrong type, raise Python's own `TypeError`, `ValueError` or
+`AttributeError`, and say what to do instead.
+
+Choose the class by what a program could do about the problem, and give it a
+`code` for what the problem is.  Pass the property's name and line number if
+they're known:
+```
+raise InvalidValueError(f"{line.name}: ...", line.lineNumber, code="invalid-date", property_name=line.name)
+```
+Use an existing code if one fits.  The description of `vobject.errors`
+lists them, and a new one must be added there.  Don't raise `VObjectError`
+itself, and use `raise ... from` to keep the original exception.
+
 Submitting Changes
 ------------------
 Open PRs against _master_.  If a fix is also needed in 0.9.x, say so

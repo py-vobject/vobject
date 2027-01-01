@@ -3,7 +3,7 @@
 import pytest
 
 import vobject
-from vobject.base import ValidateError
+from vobject.base import NativeValueError, ValidationError
 from vobject.vcard import VCard2_1, VCard3_0, VCard4_0
 
 
@@ -107,13 +107,13 @@ def test_altid_alternatives_count_once(lines):
     ],
 )
 def test_two_logical_n_is_invalid(lines):
-    with pytest.raises(ValidateError, match="more than 1 N"):
+    with pytest.raises(ValidationError, match="more than 1 N"):
         _card(*lines).validate(raiseException=True)
 
 
 def test_altid_ignored_before_4_0():
     card = _card("N;ALTID=1:Smith;John;;;", "N;ALTID=1:Doe;Jane;;;", version="3.0")
-    with pytest.raises(ValidateError, match="more than 1 N"):
+    with pytest.raises(ValidationError, match="more than 1 N"):
         card.validate(raiseException=True)
 
 
@@ -317,9 +317,9 @@ def test_encoding_b_written_as_data_uri(line, written):
     # Undone afterwards; written as read without conforming; an error when checking.
     assert isinstance(prop.value, bytes) and "ENCODING" in prop.params
     assert [_normal(x) for x in _lines(card, name, conform=False, validate=False)] == [_normal(line)]
-    with pytest.raises(ValidateError, match="isn't allowed on .* in vCard 4.0; use a data: URI"):
+    with pytest.raises(ValidationError, match="isn't allowed on .* in vCard 4.0; use a data: URI"):
         card.serialize(conform=False)
-    with pytest.raises(ValidateError):
+    with pytest.raises(ValidationError):
         vobject.readOne(_card(line).serialize(conform=False, validate=False), validate=True)
 
 
@@ -374,5 +374,5 @@ def test_bytes_that_cannot_be_written_raise(version, options):
     photo = card.add("photo")
     photo.value_param = "uri"
     photo.value = b"\xff\xd8"
-    with pytest.raises(TypeError, match="PHOTO value is bytes"):
+    with pytest.raises(NativeValueError, match="PHOTO value is bytes"):
         card.serialize(**options)
