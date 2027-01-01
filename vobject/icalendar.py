@@ -29,7 +29,7 @@ except ImportError:
 
     pytz = Pytz  # keeps quantifiedcode happy
 
-from . import behavior, encodings
+from . import behavior, encodings, valuetypes
 from .base import (
     Component,
     ContentLine,
@@ -815,19 +815,14 @@ class TextBehavior(behavior.Behavior):
             line.encoded = True
 
 
-class VCalendarComponentBehavior(behavior.Behavior):
+class VCalendarComponentBehavior(valuetypes.PropertyValueTypes, behavior.Behavior):
     defaultBehavior = TextBehavior
     isComponent = True
     paramCaretEscaping = True  # RFC 6868 updates RFC 5545
 
-    # Properties whose default value type is URI (RFC 5545, RFC 7986): they
-    # aren't TEXT, so they're never backslash-escaped.
-    valueTypes = {"ATTACH": "uri", "CONFERENCE": "uri", "IMAGE": "uri", "SOURCE": "uri", "TZURL": "uri", "URL": "uri"}
-
-    @classmethod
-    def defaultValueType(cls, line):
-        """The default value type of line's property: "text" unless listed."""
-        return cls.valueTypes.get(line.name.upper(), "text")
+    valueTypes = valuetypes.ICALENDAR
+    # Everything but a URI: most have a behavior of their own instead.
+    escapedTypes = frozenset(types[0] for types in valuetypes.ICALENDAR.values()) - {"uri"}
 
 
 class RecurringBehavior(VCalendarComponentBehavior):

@@ -1778,13 +1778,14 @@ def isTextValue(line):
     the line's component behavior defines one (vCard 4.0: e.g. PHOTO and
     URL are URIs), else TEXT.  Backslash escaping belongs to the TEXT value
     type only, so a value such as a URI is read and written as it is,
-    commas and all (#169).
+    commas and all (#169).  The behavior's escapedTypes has the exceptions.
     """
     values = line.params.get("VALUE")
     if values:
         return str(values[0]).upper() == "TEXT"
-    default = getattr(getattr(line, "parentBehavior", None), "defaultValueType", None)
-    return default is None or default(line) == "text"
+    component = getattr(line, "parentBehavior", None)
+    default = getattr(component, "defaultValueType", None)
+    return default is None or default(line) in component.escapedTypes
 
 
 def backslashEscape(s):
