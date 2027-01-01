@@ -378,6 +378,9 @@ More Details
     `ORG:Acme;;` is read as `["Acme"]`.
   * A comma in the address of a VALARM's ATTENDEE is no longer written
     with a backslash.
+* A `PROFILE` in any case, such as `PROFILE:vCard`, is accepted in a vCard, as
+  RFC 2426 says.  Reading raised `VObjectError` unless it was
+  `PROFILE:VCARD`.
 * An empty-valued parameter (like 'CN=;') is now preserved, rather
   than being converted to a 2.1-style singleton param.  Special
   handling for TZID is removed, and an empty ENCODING is treated as no

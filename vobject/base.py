@@ -701,7 +701,7 @@ class Component(VBase):
         Used by vCard, not by vCalendar.
         """
         if self.name or self.useBegin:
-            if self.name == name:
+            if self.name == name.upper():
                 return
             raise ParseError(
                 f"PROFILE is {name!r:.80}, but this component already has a PROFILE or uses BEGIN: it's a {self.name}",
