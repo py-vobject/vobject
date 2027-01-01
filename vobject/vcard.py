@@ -686,8 +686,13 @@ class VCard3_0(VCardBehavior):
 
     @staticmethod
     def preferenceOf(line):
-        """1 if the line has TYPE=pref, else None (internal, for later steps)."""
-        return _preferenceOf(_typeValues(line))
+        """
+        1 if the line has TYPE=pref, else None (internal).
+
+        So does a bare PREF: RFC 2739 writes CALURI;PREF:..., and some
+        programs write other properties like that too.
+        """
+        return _preferenceOf(_typeValues(line) | {param.lower() for param in line.singletonparams})
 
     @classmethod
     def conform(cls, obj, transfer_encoding="8bit", output="str", charset=None):

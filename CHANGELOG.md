@@ -217,6 +217,13 @@ More Details
   * A vCard 4.0 value that doesn't match its value type, such as
     `BDAY:circa 1800` without `VALUE=text`, is logged as a warning rather
     than raising: the value is kept as it was written.
+* When a vCard has several instances of a property, eg. `card.tel` and
+  `card.getChildValue("tel")` now return the preferred one, not the first
+  (#66).  That's the lowest `PREF` in vCard 4.0, `TYPE=pref` or a bare
+  `PREF` in 3.0, and `PREF` in 2.1.  Without a preference, or if several
+  are equal, it's still the parsed or set order.  `card.tel_list` keeps
+  their parsed/set order, so `card.tel_list[0]` and
+  `getChildValue("tel", childNumber=0)` are always the first.
 * vCard 3.0 URI properties are no longer backslash-escaped: `URL` (RFC
   2426), `SOURCE`, `IMPP` (RFC 4770), `FBURL`, `CALADRURI`, `CAPURI` and
   `CALURI` (RFC 2739) are written as they were read, so

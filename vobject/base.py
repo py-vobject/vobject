@@ -699,10 +699,25 @@ class Component(VBase):
         try:
             if name.endswith("_list"):
                 return self.contents[toVName(name, 5)]
-            else:
-                return self.contents[toVName(name)][0]
+            children = self.contents[toVName(name)]
         except KeyError:
             raise AttributeError(name)
+
+        return self._preferredChild(children)
+
+    def _preferredChild(self, children):
+        """
+        Return the most preferred of children, which all have the same name.
+
+        That's the first one, unless this is a vCard and a later one has a
+        higher preference.
+        """
+        if len(children) > 1:
+            preference = getattr(self.behavior, "preferenceOf", None)
+            if preference and all(isinstance(child, ContentLine) for child in children):
+                # vCard ranks run from 1 to 100. Keep the first line on ties.
+                return min(children, key=lambda line: preference(line) or 101)
+        return children[0]
 
     normal_attributes = ["contents", "name", "behavior", "parentBehavior", "group"]
 
@@ -741,15 +756,20 @@ class Component(VBase):
         except KeyError:
             raise AttributeError(name)
 
-    def getChildValue(self, childName, default=None, childNumber=0):
+    def getChildValue(self, childName, default=None, childNumber=None):
         """
-        Return a child's value (the first, by default), or None.
+        Return a child's value, or default if there's no such child.
+
+        By default it's the same child as the attribute's, as in card.tel: the
+        preferred one in a vCard, and the first one otherwise.  childNumber
+        counts from the first, 0, whatever the preferences.
         """
-        child = self.contents.get(toVName(childName))
-        if child is None:
+        children = self.contents.get(toVName(childName))
+        if children is None:
             return default
-        else:
-            return child[childNumber].value
+        if childNumber is None:
+            return self._preferredChild(children).value
+        return children[childNumber].value
 
     def add(self, objOrName, group=None):
         """
