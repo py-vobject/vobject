@@ -117,6 +117,8 @@ More Details
   semicolons are no longer backslash-escaped on output (#169).  This
   applies to unknown and `X-` properties, and to vCard properties such as
   `PHOTO;VALUE=uri`.
+* A CONCEPT or LINK (RFC 9253) in a calendar is read and written as a URI, so
+  a `,` or `;` in it no longer gets a backslash.
 * An unescaped comma in a single-valued text property, such as
   `DESCRIPTION`, `SUMMARY`, `NOTE` or `TITLE`, is now part of the value,
   instead of cutting it off at the first comma (#128, #55).  vCard 2.1

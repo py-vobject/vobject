@@ -8,7 +8,7 @@ import logging
 import re
 import zoneinfo
 
-from . import behavior, encodings
+from . import behavior, encodings, valuetypes
 from .base import (
     ByteSink,
     Component,
@@ -366,23 +366,6 @@ class VCardBehavior(behavior.Behavior):
     defaultBehavior = VCardTextBehavior
 
 
-# vCard 3.0 properties whose default value type isn't text (RFC 2426): URIs
-# are URL (RFC 2426), SOURCE (RFC 2425), IMPP (RFC 4770), FBURL, CALADRURI,
-# CAPURI and CALURI (RFC 2739).  The others are text, or binary with
-# ENCODING=b; a VALUE parameter overrides the default.
-VCARD_3_0_VALUE_TYPES = {
-    **dict.fromkeys("URL SOURCE IMPP FBURL CALADRURI CAPURI CALURI".split(), "uri"),
-    "BDAY": "date",  # or date-time
-    "REV": "date-time",  # or date
-    "TZ": "utc-offset",  # or text
-    "GEO": "geo",  # lat;lon
-}
-
-# vCard 2.1 properties whose default value type isn't text (vCard 2.1
-# sections 2.2.4, 2.4.5, 2.4.6, 2.6.2; URL).  2.1 spells a URI value
-# VALUE=URL (see valueType()).
-VCARD_2_1_VALUE_TYPES = {"URL": "uri", "BDAY": "date", "REV": "date-time", "TZ": "utc-offset", "GEO": "geo"}  # lat,lon
-
 # Value types whose values are checked against their type (4.0 warnings).
 _TYPED_VALUE_TYPES = (
     "date-and-or-time",
@@ -414,7 +397,7 @@ def unescapeUri(value):
     return _URI_ESCAPE_RE.sub(r"\1", value)
 
 
-class VCard3_0(VCardBehavior):
+class VCard3_0(valuetypes.PropertyValueTypes, VCardBehavior):
     """
     vCard 3.0 behavior.
     """
@@ -469,12 +452,7 @@ class VCard3_0(VCardBehavior):
     structuredBaseComponents = {}
 
     # Properties whose default value type isn't text.
-    valueTypes = VCARD_3_0_VALUE_TYPES
-
-    @classmethod
-    def defaultValueType(cls, line):
-        """The default value type of line's property: "text" unless listed."""
-        return cls.valueTypes.get(line.name.upper(), "text")
+    valueTypes = valuetypes.VCARD_3_0
 
     @classmethod
     def valueType(cls, line):
@@ -836,7 +814,7 @@ class VCard2_1(VCard3_0):
         """1 if the line has PREF (bare or as a TYPE), else None (internal)."""
         return _preferenceOf(_typesOf21(line))
 
-    valueTypes = VCARD_2_1_VALUE_TYPES
+    valueTypes = valuetypes.VCARD_2_1
     # vCard 2.1 requires only VERSION: N "should" be there, FN is optional.
     # NICKNAME isn't a 2.1 property: left as text.
     knownChildren = {
@@ -991,27 +969,6 @@ VCARD_2_1_TYPES = frozenset(
 # vCard 4.0 parameters whose values are comma-separated lists (RFC 6350).
 VCARD_4_0_LIST_PARAMETERS = ("TYPE", "PID", "SORT-AS")
 
-# vCard 4.0 properties whose default value type isn't text (RFC 6350 sec. 6,
-# RFC 9554, RFC 6474 DEATHDATE, RFC 6715 ORG-DIRECTORY, RFC 8605
-# CONTACT-URI).  The others (FN, NOTE, TEL, TZ, ...) default to text; a VALUE
-# parameter overrides the default.
-VCARD_4_0_VALUE_TYPES = {
-    **dict.fromkeys(
-        """SOURCE PHOTO IMPP GEO LOGO MEMBER SOUND URL FBURL CALADRURI CALURI KEY UID RELATED
-        SOCIALPROFILE ORG-DIRECTORY CONTACT-URI""".split(),
-        "uri",
-    ),
-    "BDAY": "date-and-or-time",
-    "ANNIVERSARY": "date-and-or-time",
-    "DEATHDATE": "date-and-or-time",  # RFC 6474
-    "REV": "timestamp",
-    "CREATED": "timestamp",
-    "LANG": "language-tag",
-    "LANGUAGE": "language-tag",
-    "GENDER": "gender",
-    "CLIENTPIDMAP": "clientpidmap",
-}
-
 # 2.1/3.0 format types (TYPE or bare) and their media types, for turning a
 # 3.0-style ENCODING=b value into a 4.0 data: URI.
 FORMAT_MEDIA_TYPES = {
@@ -1064,7 +1021,7 @@ class VCard4_0(VCard3_0):
 
     vCard 3.0 behavior plus what's specific to 4.0 so far:
 
-    - Each property has a default value type (VCARD_4_0_VALUE_TYPES, e.g.
+    - Each property has a default value type (valuetypes.VCARD_4_0, e.g.
       PHOTO and URL are URIs), so values that aren't text are never
       backslash-escaped.  Values are read as their type's class from
       ``vobject.values`` (see typedValue(), shared with 3.0): ``Uri``,
@@ -1082,7 +1039,7 @@ class VCard4_0(VCard3_0):
     description = "vCard 4.0, defined in RFC 6350"
     versionString = "4.0"
     encodingRules = encodings.VCARD_4_0
-    valueTypes = VCARD_4_0_VALUE_TYPES
+    valueTypes = valuetypes.VCARD_4_0
     extendedDateForm = False  # RFC 6350's basic form: 19960415, -0500
     tzOffsetValue = "utc-offset"  # RFC 6350 6.5.1: "Value and parameter MUST match"
     tzNameValue = None  # text is the default
