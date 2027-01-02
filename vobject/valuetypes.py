@@ -134,8 +134,8 @@ ICALENDAR = {
 
 
 # These need a VALUE parameter even for the first type listed (RFC 7986 and
-# RFC 9253).  REFRESH-INTERVAL does too, but isn't a link or binary data.
-ICALENDAR_VALUE_REQUIRED = frozenset(("CONFERENCE", "IMAGE", "LINK", "SOURCE"))
+# RFC 9253).
+ICALENDAR_VALUE_REQUIRED = frozenset(("CONFERENCE", "IMAGE", "LINK", "REFRESH-INTERVAL", "SOURCE"))
 
 # What a str must look like to be taken for a URI where it could be other text.
 _URI_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:\S+")
@@ -173,6 +173,26 @@ class PropertyValueTypes:
     valueRequired = frozenset()
 
     @classmethod
+    def fittedLine(cls, line):
+        """
+        Return the attributes of line to change while it's written, as a dict,
+        or None if it's right as it is.
+        """
+        if line.encoded:
+            return None
+        if not line.setInCode and line.readTzid is None and not isinstance(line.value, bytes):
+            return None  # as it was read, like most lines
+        parameters = cls.fittedParameters(line)
+        if parameters is not None:
+            return {"params": parameters[0], "singletonparams": parameters[1]}
+        return cls.fittedDates(line)
+
+    @classmethod
+    def fittedDates(cls, line):
+        """fittedLine() for dates, times and durations, which differ between formats."""
+        return None
+
+    @classmethod
     def fittedParameters(cls, line):
         """
         Return ``(params, singletonparams)`` with the VALUE and ENCODING that
@@ -184,8 +204,6 @@ class PropertyValueTypes:
         value.  A value read from a file isn't second-guessed, unless it's
         bytes that couldn't be written otherwise.
         """
-        if line.encoded:
-            return None
         if isinstance(line.value, bytes):
             fitted = cls._binaryParameters(line)
         elif isinstance(line.value, str) and line.setInCode:
@@ -225,6 +243,9 @@ class PropertyValueTypes:
         if cls.base64Encoding is None or (allowed is not None and "binary" not in allowed):
             return None
         named = encodings.encodingsNamed(line)
+        rules = getattr(cls, "encodingRules", None)
+        if named == [encodings.QUOTED_PRINTABLE] and rules and encodings.QUOTED_PRINTABLE not in rules.allowed:
+            named = []  # vCard 3.0 can't write it
         if named and not (line.setInCode and named == [encodings.BASE64]):
             return None
         params, singles = line.params, line.singletonparams

@@ -358,6 +358,8 @@ class VCardTextBehavior(behavior.Behavior):
                 )
             elif isTextValue(line):
                 line.value = escapeText(line, line.value)
+            elif not isinstance(line.value, (str, bytes)):
+                raise unwritableValue(line)
             line.encoded = True
 
 
@@ -382,6 +384,9 @@ _TYPED_VALUE_TYPES = (
 # Value types read as DateAndOrTime: in 3.0, BDAY and REV may be either a
 # date or a date-time whatever the VALUE says.
 _DATE_TIME_TYPES = ("date-and-or-time", "date", "time", "date-time")
+
+# A date, or a date-time (with group 1), in ISO 8601's basic or extended form
+_ISO_DATE_RE = re.compile(r"\d{4}-?\d\d-?\d\d(T\d\d:?\d\d(?::?\d\d)?\S*)?")
 
 _URI_ESCAPE_RE = re.compile(r"\\([,;:\\])")
 
@@ -454,7 +459,8 @@ class VCard3_0(valuetypes.PropertyValueTypes, VCardBehavior):
     # Properties whose default value type isn't text.
     valueTypes = valuetypes.VCARD_3_0
     base64Encoding = "b"
-    valueNames = {"uri": "uri", "text": "text"}  # ENCODING says it's binary
+    # ENCODING says it's binary
+    valueNames = {"uri": "uri", "text": "text", "date": "date", "date-time": "date-time"}
 
     @classmethod
     def valueType(cls, line):
@@ -541,6 +547,36 @@ class VCard3_0(valuetypes.PropertyValueTypes, VCardBehavior):
         if not isinstance(value, (datetime.date, datetime.time)) or kind not in (*_DATE_TIME_TYPES, "timestamp"):
             return None
         return cls._dateText(line, value, kind), None
+
+    @classmethod
+    def fittedDates(cls, line):
+        """
+        Replace a VALUE that contradicts a date set from code.  One that's
+        missing isn't added: RFC 2426's own examples leave it out, as in
+        BDAY:1953-10-15T23:10:00Z.
+        """
+        given, default = cls._givenType(line), cls.defaultValueType(line)
+        value = line.value
+        if given is None or not line.setInCode or default not in (*_DATE_TIME_TYPES, "timestamp"):
+            return None
+        if isinstance(value, datetime.datetime):
+            kind = "date-time"
+        elif isinstance(value, datetime.date):
+            kind = "date"
+        elif isinstance(value, str) and default in ("date", "date-time"):
+            match = _ISO_DATE_RE.fullmatch(value)
+            if match is None:
+                return None
+            kind = "date-time" if match.group(1) else "date"
+        elif isinstance(value, datetime.time):
+            kind = "time"
+        else:
+            return None
+        if default not in ("date", "date-time"):
+            kind = default  # vCard 4.0's types cover them all
+        if given == kind:
+            return None
+        return {"params": cls._withValue(line, line.params, kind)}
 
     @classmethod
     def _dateText(cls, line, value, kind):

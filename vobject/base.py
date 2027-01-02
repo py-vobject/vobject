@@ -153,13 +153,11 @@ class VBase:
                 if behavior is not None:
                     self.setBehavior(behavior, cascade)
                     if isinstance(self, ContentLine) and self.encoded:  # pylint:disable=e1101
-                        with keepSetInCode(self):
-                            self.behavior.decode(self)
+                        convertValue(self.behavior.decode, self)
             elif isinstance(self, ContentLine):
                 self.behavior = parentBehavior.defaultBehavior
                 if self.encoded and self.behavior:
-                    with keepSetInCode(self):
-                        self.behavior.decode(self)
+                    convertValue(self.behavior.decode, self)
 
     def setBehavior(self, behavior, cascade=True):
         """Set behavior. If cascade is True, autoBehavior all descendants."""
@@ -182,8 +180,7 @@ class VBase:
         else:
             self_orig = copy.copy(self)
             try:
-                with keepSetInCode(self):
-                    return self.behavior.transformToNative(self)
+                return convertValue(self.behavior.transformToNative, self)
             except Exception as e:
                 if isinstance(e, ParseError):
                     e.locate(self)
@@ -206,8 +203,7 @@ class VBase:
         if self.isNative and self.behavior and self.behavior.hasNative:
             value_type = type(getattr(self, "value", self)).__name__
             try:
-                with keepSetInCode(self):
-                    return self.behavior.transformFromNative(self)
+                return convertValue(self.behavior.transformFromNative, self)
             except Exception as e:
                 if isinstance(e, NativeValueError):
                     e.locate(self)
@@ -295,7 +291,11 @@ class VBase:
         if behavior:
             if DEBUG:
                 logger.debug("serializing %s with behavior %s", self.name, self.behavior)
-            undoParameters = fitParameters(self, behavior) if conform else None
+            undoParameters = None
+            token = None
+            if conform and not parametersFitted.get():
+                undoParameters = fitParameters(self, behavior)
+                token = parametersFitted.set(True)
             undoNative = None
             try:
                 undoNative = behavior.writeNativeValues(self)
@@ -314,6 +314,8 @@ class VBase:
                     undoNative()
                 if undoParameters is not None:
                     undoParameters()
+                if token is not None:
+                    parametersFitted.reset(token)
         else:
             if DEBUG:
                 logger.debug("serializing %s without behavior", self.name)
@@ -371,46 +373,63 @@ class VBase:
         )
 
 
-@contextlib.contextmanager
-def keepSetInCode(obj):
+# True while an object whose parameters are already fitted is being written, so
+# that it isn't done again for each thing in it.
+parametersFitted = contextvars.ContextVar("parametersFitted", default=False)
+
+
+def convertValue(method, obj):
     """
-    While a behavior converts obj's value between its forms, don't take that
-    for a value set by the caller (see ContentLine.value).
+    Return method(obj), a behavior's conversion of obj's value between its
+    forms, without taking that for a value set by the caller (see
+    ContentLine.value).
     """
-    if not isinstance(obj, ContentLine):
-        yield
-        return
-    before = obj.setInCode
+    before = vars(obj).get("setInCode")
     try:
-        yield
+        return method(obj)
     finally:
-        obj.setInCode = before
+        if before is not None:
+            vars(obj)["setInCode"] = before
 
 
 def fitParameters(obj, behavior):
     """
-    Give obj, or each of its lines if it's a Component, the VALUE and ENCODING
-    its value needs (see valuetypes.PropertyValueTypes.fittedParameters()).
-    Returns a function that puts back what was there, or None if nothing
-    changed.
+    Give obj, or every line in it if it's a Component, the parameters its value
+    needs, such as VALUE and ENCODING: see
+    valuetypes.PropertyValueTypes.fittedLine().  Returns a function that puts
+    back what was there, or None if nothing changed.
     """
-    lines = obj.lines() if isinstance(obj, Component) else [obj]
-    component = behavior if isinstance(obj, Component) else obj.parentBehavior
-    fitted = getattr(component, "fittedParameters", None)
-    if fitted is None:
-        return None
     saved = []
-    for line in lines:
-        fit = fitted(line)
-        if fit is not None:
-            saved.append((line, line.params, line.singletonparams, line.value))
-            line.params, line.singletonparams = fit
 
     def undo():
-        for line, params, singles, value in reversed(saved):
-            line.params, line.singletonparams = params, singles
-            line.storeValue(value)
+        for line, before in reversed(saved):
+            vars(line).clear()
+            vars(line).update(before)
 
+    def fit(lines, component):
+        fitted = getattr(component, "fittedLine", None)
+        if fitted is None:
+            return
+        for line in lines:
+            changes = fitted(line)
+            if changes:
+                # fittedLine() makes new params, so the saved ones can't change
+                saved.append((line, dict(vars(line))))
+                vars(line).update(changes)
+
+    def fitAll(component, behavior):
+        fit(component.lines(), behavior)
+        for child in component.components():
+            fitAll(child, child.behavior)
+
+    try:
+        if isinstance(obj, Component):
+            fitAll(obj, behavior)
+        else:
+            fit([obj], obj.parentBehavior)
+    except Exception:
+        undo()
+        raise
     return undo if saved else None
 
 
@@ -520,11 +539,15 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
     @ivar setInCode:
         Whether the value was set by the caller, not read from a file.  If so,
         serialize() may change the parameters to suit it.
+    @ivar readTzid:
+        The TZID of the time zone that the date-times read from a file were
+        given, or None.  It doesn't apply to a floating one set since.
     @ivar lineNumber:
         An optional line number associated with the contentline.
     """
 
     setInCode = False  # for pickles from older versions
+    readTzid = None
 
     def __init__(self, name, params, value, group=None, encoded=False, isNative=False, lineNumber=None, *args, **kwds):
         """
@@ -543,8 +566,8 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
         # (line endings, longest physical line in octets), recorded by the
         # reader for lexical checks; None for lines built in code.
         self.lexical = None
-        self.storeValue(value)
-        self.setInCode = not encoded
+        self.__dict__["value"] = value
+        self.__dict__["setInCode"] = not encoded
 
         def updateTable(x):
             if len(x) == 1:
@@ -563,11 +586,15 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
 
     @value.setter
     def value(self, value):
-        self.storeValue(value)
-        self.encoded = False
-        self.setInCode = True
-        if self.behavior and self.behavior.hasNative and not isinstance(value, str):
-            self.isNative = True
+        # Straight to __dict__: this runs several times for each line read or
+        # written, and __setattr__() would look for parameter names.
+        attributes = self.__dict__
+        attributes["value"] = value
+        attributes["encoded"] = False
+        attributes["setInCode"] = True
+        behavior = attributes["behavior"]
+        if behavior is not None and behavior.hasNative and not isinstance(value, str):
+            attributes["isNative"] = True
 
     def storeValue(self, value):
         """Change the value without changing anything else (internal)."""
@@ -585,6 +612,7 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
         self.storeValue(copy.copy(copyit.value))
         self.encoded = copyit.encoded
         self.setInCode = copyit.setInCode
+        self.readTzid = copyit.readTzid
         self.params = copy.copy(copyit.params)
         for k, v in self.params.items():
             self.params[k] = copy.copy(v)
@@ -1491,8 +1519,7 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
         startedEncoded = obj.encoded
         if obj.behavior and not startedEncoded:
             try:
-                with keepSetInCode(obj):
-                    obj.behavior.encode(obj)
+                convertValue(obj.behavior.encode, obj)
             except (AttributeError, TypeError, ValueError) as e:
                 raise unwritableValue(obj, e) from e
 
@@ -1558,8 +1585,7 @@ def defaultSerialize(obj, buf, lineLength, add_implicit=True, conform=True):
                 foldOneLine(outbuf, s.getvalue(), lineLength)
         finally:
             if obj.behavior and not startedEncoded:
-                with keepSetInCode(obj):
-                    obj.behavior.decode(obj)
+                convertValue(obj.behavior.decode, obj)
 
     return buf or outbuf.getvalue()
 

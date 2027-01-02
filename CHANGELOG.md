@@ -227,6 +227,21 @@ More Details
   * The line's own parameters don't change, and values read from a file and
     not set again are written with the parameters they had.  With
     `conform=False`, nothing is added.
+* Dates and times set from code get the parameters they need, too.
+  * They can be set as text: `event.dtstart.value = "20260131"` is written as
+    `DTSTART;VALUE=DATE:20260131`, and `"20260131T090000Z"`, `"PT15M"` or an
+    `EXDATE` of `"20260131,20260201"` work as well.  They raised an error.
+  * Behaviour change: a `datetime` without a time zone, set on a property read
+    with one, is written as a floating time.  It kept the old `TZID`.  To keep
+    the time zone, set a `datetime` that has it, or set `tzid_param`.  If the
+    file's `TZID` was unknown, so that the value was read without a time zone,
+    it's still kept.
+  * A `timedelta` can be set on a `REFRESH-INTERVAL`, and a `datetime` on an
+    alarm's `ACKNOWLEDGED`.
+  * In vCards, a `VALUE` that contradicts a new date is replaced, as when a
+    `BDAY;VALUE=text:circa 1800` is set to a `date`.
+  * Values that can't be written, such as a `timedelta` in a `BDAY`, raise
+    `NativeValueError` instead of being written as Python shows them.
 * Setting a line's `value` also updates its `encoded` and `isNative`, so a
   `datetime` can be set on a line read with `transform=False`.
 * `ContentLine.duplicate()` keeps `encoded`.

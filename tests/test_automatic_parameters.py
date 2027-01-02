@@ -117,6 +117,7 @@ def test_calendar_values(name, value, written):
     [
         ("3.0", "PHOTO;ENCODING=b;TYPE=JPEG:AAEC", URL, f"PHOTO;TYPE=JPEG;VALUE=uri:{URL}"),
         ("3.0", f"PHOTO;VALUE=uri:{URL}", DATA, "PHOTO;ENCODING=b:AAEC"),
+        ("3.0", "PHOTO;ENCODING=QUOTED-PRINTABLE:x", DATA, "PHOTO;ENCODING=b:AAEC"),
         ("2.1", "PHOTO;BASE64:AAEC", URL, f"PHOTO;VALUE=URL:{URL}"),
         ("2.1", f"PHOTO;VALUE=URL:{URL}", DATA, "PHOTO;ENCODING=BASE64:AAEC"),
         ("2.1", "PHOTO;VALUE=INLINE;ENCODING=BASE64:AAEC", b"\x01", "PHOTO;ENCODING=BASE64;VALUE=INLINE:AQ=="),
@@ -232,3 +233,15 @@ def test_pickle_from_an_older_version():
     photo = _card("3.0", "PHOTO;ENCODING=b:AAEC").photo
     del photo.__dict__["setInCode"]
     assert pickle.loads(pickle.dumps(photo)).serialize() == "PHOTO;ENCODING=b:AAEC\r\n"
+
+
+def test_a_failed_write_leaves_everything_as_it_was():
+    card = _card("3.0")
+    card.add("photo").value = DATA
+    card.add("note").value = DATA
+    for _ in range(2):
+        with pytest.raises(NativeValueError, match="NOTE value is bytes"):
+            card.serialize()
+        assert card.photo.params == {}
+    card.note.value = "x"
+    assert _written(card, "PHOTO") == "PHOTO;ENCODING=b:AAEC"
