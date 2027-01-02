@@ -374,7 +374,12 @@ class TimezoneComponent(Component):
         for month in range(1, 13):
             dt = datetime.datetime(2000, month, 1)
             if tzinfo.dst(dt) == ZERO_DELTA or tzinfo.dst(dt) is None:
-                return toUnicode(tzinfo.tzname(dt))
+                name = tzinfo.tzname(dt)
+                offset = tzinfo.utcoffset(dt)
+                if name is None and offset is not None:
+                    # e.g. tz.tzoffset(None, 19800): name it as datetime.timezone would ("UTC+05:30")
+                    name = datetime.timezone(offset).tzname(None)
+                return toUnicode(name)
 
         # There was no standard time in 2000!
         raise SerializationError(f"Unable to guess TZID for tzinfo {tzinfo}", code="unknown-timezone")

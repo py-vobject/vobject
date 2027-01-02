@@ -39,3 +39,14 @@ def test_unknown_dst_is_no_dst():
     dt = datetime.datetime(2026, 7, 1)
     assert not includes_dst_offset(INDIA, dt)
     assert omits_dst_offset(INDIA, dt)
+
+
+@pytest.mark.parametrize("minutes", [330, -480])
+def test_unnamed_offset_is_not_written_as_floating(minutes):
+    # dateutil's parsers return tz.tzoffset(None, ...), which has no tzname
+    start = datetime.datetime(2026, 1, 1, 10, tzinfo=tz.tzoffset(None, minutes * 60))
+    cal = vobject.iCalendar()
+    cal.add("vevent").add("dtstart").value = start
+    value = vobject.readOne(cal.serialize()).vevent.dtstart.value
+    assert value.utcoffset() == datetime.timedelta(minutes=minutes)
+    assert value == start
