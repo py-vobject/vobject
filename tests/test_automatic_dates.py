@@ -128,14 +128,40 @@ def test_floating_exdate_changed_in_place():
     assert _written(calendar, "EXDATE") == "EXDATE:20270102T030405"
 
 
-@pytest.mark.parametrize("name", ["DTEND", "EXDATE"])
-def test_unknown_tzid_is_kept(name):
-    """Its date-times are read without a time zone, so a naive one is still in that zone."""
+@pytest.mark.parametrize("name", ["DTEND", "EXDATE", "RDATE"])
+def test_floating_time_drops_an_unknown_tzid(name):
     calendar = _calendar(f"{name};TZID=Nowhere:20260101T000000", zone="")
-    line = calendar.vevent.contents[name.lower()][0]
-    line.value = [NAIVE] if name == "EXDATE" else line.value + datetime.timedelta(days=1)
-    day = "20270102T030405" if name == "EXDATE" else "20260102T000000"
-    assert _written(calendar, name) == f"{name};TZID=Nowhere:{day}"
+    for copied in (copy.deepcopy(calendar), calendar):
+        line = copied.vevent.contents[name.lower()][-1]
+        line.value = [NAIVE] if name in ("EXDATE", "RDATE") else NAIVE
+        for _ in range(2):
+            assert _written(copied, name) == f"{name}:20270102T030405"
+
+
+@pytest.mark.parametrize("tzid", ["Europe/London", "Nowhere"])
+def test_floating_last_modified_drops_the_tzid(tzid):
+    calendar = _calendar(f"LAST-MODIFIED;TZID={tzid}:20260101T000000")
+    calendar.vevent.last_modified.value = NAIVE
+    for _ in range(2):
+        written = _written(calendar, "LAST-MODIFIED")
+        assert "TZID" not in written
+        assert written.endswith(":20270102T030405")
+
+
+@pytest.mark.parametrize("name", ["DTEND", "EXDATE", "RDATE"])
+def test_unknown_tzid_is_kept_when_not_set(name):
+    calendar = _calendar(f"{name};TZID=Nowhere:20260101T000000", zone="")
+    for _ in range(2):
+        assert _written(calendar, name) == f"{name};TZID=Nowhere:20260101T000000"
+
+
+def test_unknown_tzid_set_from_code_is_kept():
+    calendar = _calendar()
+    dtend = calendar.vevent.add("dtend")
+    dtend.value = NAIVE
+    dtend.tzid_param = "Nowhere"
+    for _ in range(2):
+        assert _written(calendar, "DTEND") == "DTEND;TZID=Nowhere:20270102T030405"
 
 
 def test_tzid_set_from_code_is_kept():

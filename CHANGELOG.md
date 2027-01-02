@@ -233,9 +233,8 @@ More Details
     `EXDATE` of `"20260131,20260201"` work as well.  They raised an error.
   * Behaviour change: a `datetime` without a time zone, set on a property read
     with one, is written as a floating time.  It kept the old `TZID`.  To keep
-    the time zone, set a `datetime` that has it, or set `tzid_param`.  If the
-    file's `TZID` was unknown, so that the value was read without a time zone,
-    it's still kept.
+    the time zone, set a `datetime` that has it.  This includes a `TZID` that
+    vobject has no time zone for, though a value that isn't set keeps it.
   * A `timedelta` can be set on a `REFRESH-INTERVAL`, and a `datetime` on an
     alarm's `ACKNOWLEDGED`.
   * In vCards, a `VALUE` that contradicts a new date is replaced, as when a
@@ -244,6 +243,8 @@ More Details
     `NativeValueError` instead of being written as Python shows them.
 * Setting a line's `value` also updates its `encoded` and `isNative`, so a
   `datetime` can be set on a line read with `transform=False`.
+  * Behaviour change: to set a value that's already escaped or encoded, set
+    `encoded = True` after `value`, not before.
 * `ContentLine.duplicate()` keeps `encoded`.
 * A `PHOTO` line's own `serialize()` returns the text, instead of `None`.
 * `vobject.vCard(version="4.0")` creates a vCard 4.0 card.

@@ -542,12 +542,16 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
     @ivar readTzid:
         The TZID of the time zone that the date-times read from a file were
         given, or None.  It doesn't apply to a floating one set since.
+    @ivar unknownTzid:
+        The same for a TZID that vobject has no time zone for, so that the
+        date-times were read as floating ones.
     @ivar lineNumber:
         An optional line number associated with the contentline.
     """
 
     setInCode = False  # for pickles from older versions
     readTzid = None
+    unknownTzid = None
 
     def __init__(self, name, params, value, group=None, encoded=False, isNative=False, lineNumber=None, *args, **kwds):
         """
@@ -613,6 +617,7 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
         self.encoded = copyit.encoded
         self.setInCode = copyit.setInCode
         self.readTzid = copyit.readTzid
+        self.unknownTzid = copyit.unknownTzid
         self.params = copy.copy(copyit.params)
         for k, v in self.params.items():
             self.params[k] = copy.copy(v)

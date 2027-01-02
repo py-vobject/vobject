@@ -853,8 +853,10 @@ class VCalendarComponentBehavior(valuetypes.PropertyValueTypes, behavior.Behavio
                 value = dateTimeToString(value, convertToUTC=True)
             if value is not line.value:
                 params = cls._withValue(line, params, kind)
-        if line.readTzid is not None and _isFloating(value):
-            stale = [name for name in _TZID_PARAMETERS if params.get(name) == [line.readTzid]]
+        # One with an unknown TZID was floating as read, so only setting it counts
+        oldTzid = line.readTzid or (line.unknownTzid if line.setInCode else None)
+        if oldTzid is not None and _isFloating(value):
+            stale = [name for name in _TZID_PARAMETERS if params.get(name) == [oldTzid]]
             params = {name: values for name, values in params.items() if name not in stale}
         if value is line.value and params == line.params:
             return None
@@ -880,9 +882,15 @@ def _isFloating(value):
     return bool(found) and all(part.tzinfo is None for part in found)
 
 
-def _noteTzid(line, tzid):
-    """Remember that line's date-times got their time zone from tzid, if they did."""
-    known = tzid and any(part.tzinfo is not None for part in _dateTimesIn(line.value))
+def _noteTzid(line, tzid, setInCode):
+    """
+    Remember that line's date-times got their time zone from tzid, or would
+    have if it was known.  setInCode is line's from before it was converted.
+    """
+    found = _dateTimesIn(line.value) if tzid else []
+    known = any(part.tzinfo is not None for part in found)
+    if found and not known and not setInCode:
+        line.unknownTzid = tzid
     if known or line.readTzid is not None:
         line.readTzid = tzid if known else None
 
@@ -966,6 +974,7 @@ class DateTimeBehavior(behavior.Behavior):
         """
         if obj.isNative:
             return obj
+        setInCode = obj.setInCode
         obj.isNative = True
         if obj.value == "":
             return obj
@@ -976,10 +985,10 @@ class DateTimeBehavior(behavior.Behavior):
         obj.value = value
         if obj.value.tzinfo is None:
             obj.params["X-VOBJ-FLOATINGTIME-ALLOWED"] = ["TRUE"]
-        _noteTzid(obj, getattr(obj, "tzid_param", None))
+        _noteTzid(obj, getattr(obj, "tzid_param", None), setInCode)
         if obj.params.get("TZID"):
             # Keep a copy of the original TZID around
-            obj.params["X-VOBJ-ORIGINAL-TZID"] = [obj.params["TZID"]]
+            obj.params["X-VOBJ-ORIGINAL-TZID"] = obj.params["TZID"]
             del obj.params["TZID"]
         return obj
 
@@ -1059,12 +1068,13 @@ class DateOrDateTimeBehavior(behavior.Behavior):
         """
         if obj.isNative:
             return obj
+        setInCode = obj.setInCode
         obj.isNative = True
         if obj.value == "":
             return obj
         obj.value = obj.value
         obj.value = parseDtstart(obj, allowSignatureMismatch=True)
-        _noteTzid(obj, getattr(obj, "tzid_param", None))
+        _noteTzid(obj, getattr(obj, "tzid_param", None), setInCode)
         if getattr(obj, "value_param", "DATE-TIME").upper() == "DATE-TIME" and hasattr(obj, "tzid_param"):
             # Keep a copy of the original TZID around
             obj.params["X-VOBJ-ORIGINAL-TZID"] = [obj.tzid_param]
@@ -1116,6 +1126,7 @@ class MultiDateBehavior(behavior.Behavior):
         """
         if obj.isNative:
             return obj
+        setInCode = obj.setInCode
         obj.isNative = True
         if obj.value == "":
             obj.value = []
@@ -1134,7 +1145,7 @@ class MultiDateBehavior(behavior.Behavior):
             obj.value = _readEach(valTexts, lambda x: stringToDateTime(x, tzinfo))
         elif valueParam == "PERIOD":
             obj.value = _readEach(valTexts, lambda x: stringToPeriod(x, tzinfo))
-        _noteTzid(obj, getattr(obj, "tzid_param", None))
+        _noteTzid(obj, getattr(obj, "tzid_param", None), setInCode)
         return obj
 
     @staticmethod
