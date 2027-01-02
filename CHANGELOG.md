@@ -233,8 +233,9 @@ More Details
     `EXDATE` of `"20260131,20260201"` work as well.  They raised an error.
   * Behaviour change: a `datetime` without a time zone, set on a property read
     with one, is written as a floating time.  It kept the old `TZID`.  To keep
-    the time zone, set a `datetime` that has it.  This includes a `TZID` that
-    vobject has no time zone for, though a value that isn't set keeps it.
+    the time zone, set a `datetime` that has it, or set `tzid_param`.  This
+    includes a `TZID` that vobject has no time zone for, though a value that
+    isn't set keeps it.
   * A `timedelta` can be set on a `REFRESH-INTERVAL`, and a `datetime` on an
     alarm's `ACKNOWLEDGED`.
   * In vCards, a `VALUE` that contradicts a new date is replaced, as when a

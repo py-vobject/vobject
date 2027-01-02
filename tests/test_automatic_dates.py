@@ -148,6 +148,19 @@ def test_floating_last_modified_drops_the_tzid(tzid):
         assert written.endswith(":20270102T030405")
 
 
+@pytest.mark.parametrize("tzid", ["Europe/London", "Nowhere"])
+@pytest.mark.parametrize("name", ["LAST-MODIFIED", "DTEND", "EXDATE", "RDATE"])
+def test_lines_read_without_transforming(name, tzid):
+    line = f"{name};TZID={tzid}:20260101T000000"
+    calendar = _calendar(line, transform=False)
+    assert _written(calendar, name) == line
+    for value, written in [(NAIVE, f"{name}:20270102T030405"), (UTC, f"{name}:20270102T030405Z")]:
+        calendar = _calendar(line, transform=False)
+        calendar.vevent.contents[name.lower()][-1].value = [value] if name in ("EXDATE", "RDATE") else value
+        for _ in range(2):
+            assert _written(calendar, name) == written
+
+
 @pytest.mark.parametrize("name", ["DTEND", "EXDATE", "RDATE"])
 def test_unknown_tzid_is_kept_when_not_set(name):
     calendar = _calendar(f"{name};TZID=Nowhere:20260101T000000", zone="")
@@ -169,6 +182,57 @@ def test_tzid_set_from_code_is_kept():
     calendar.vevent.dtend.value = NAIVE
     calendar.vevent.dtend.tzid_param = "Europe/Paris"
     assert _written(calendar, "DTEND") == "DTEND;TZID=Europe/Paris:20270102T030405"
+
+
+@pytest.mark.parametrize("transform", [True, False])
+@pytest.mark.parametrize("tzid", ["Europe/London", "Nowhere"])
+@pytest.mark.parametrize("name", ["DTEND", "EXDATE", "RDATE"])
+def test_same_tzid_set_from_code_is_kept(name, tzid, transform):
+    value = NAIVE if name == "DTEND" else [NAIVE]
+    for order in (("value", "tzid_param"), ("tzid_param", "value"), ("value", "tzid_paramlist")):
+        calendar = _calendar(f"{name};TZID={tzid}:20260101T000000", transform=transform)
+        line = calendar.vevent.contents[name.lower()][0]
+        for attribute in order:
+            setattr(line, attribute, {"value": value, "tzid_param": tzid, "tzid_paramlist": [tzid]}[attribute])
+        for _ in range(2):
+            assert _written(calendar, name) == f"{name};TZID={tzid}:20270102T030405"
+
+
+@pytest.mark.parametrize("read", ["DTEND;TZID=Europe/London:20260101T000000", "DTEND;TZID=Nowhere:20260101T000000"])
+def test_tzid_set_from_code_and_deleted(read):
+    for value_first in (True, False):
+        calendar = _calendar(read)
+        dtend = calendar.vevent.dtend
+        if value_first:
+            dtend.value = NAIVE
+        dtend.tzid_param = "Europe/Paris"
+        del dtend.tzid_param
+        if not value_first:
+            dtend.value = NAIVE
+        assert _written(calendar, "DTEND") == "DTEND:20270102T030405"
+
+
+@pytest.mark.parametrize("read", [None, "TZID=Europe/London", "TZID=Nowhere"])
+@pytest.mark.parametrize("name", ["DTEND", "EXDATE"])
+@pytest.mark.parametrize("tzid", [None, "Europe/Rome"])
+def test_floating_time_after_writing_one_with_a_time_zone(name, read, tzid):
+    calendar = _calendar(*([f"{name};{read}:20260101T000000"] if read else []))
+    line = calendar.vevent.contents[name.lower()][0] if read else calendar.vevent.add(name)
+    if tzid:
+        line.tzid_param = tzid
+    line.value = [PARIS] if name == "EXDATE" else PARIS
+    assert _written(calendar, name) == f"{name};TZID=Europe/Paris:20270102T030405"
+    line.value = [NAIVE] if name == "EXDATE" else NAIVE
+    assert _written(calendar, name) == f"{name}:20270102T030405"
+
+
+def test_writing_does_not_count_as_setting_the_tzid():
+    calendar = _calendar("DTEND;TZID=Europe/London:20260101T000000", "EXDATE;TZID=Europe/London:20260101T000000")
+    calendar.serialize()
+    calendar.vevent.dtend.value = NAIVE
+    calendar.vevent.exdate.value = [NAIVE]
+    assert _written(calendar, "DTEND") == "DTEND:20270102T030405"
+    assert _written(calendar, "EXDATE") == "EXDATE:20270102T030405"
 
 
 def test_time_zone_read_is_kept_when_not_set():

@@ -542,16 +542,20 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
     @ivar readTzid:
         The TZID of the time zone that the date-times read from a file were
         given, or None.  It doesn't apply to a floating one set since.
-    @ivar unknownTzid:
-        The same for a TZID that vobject has no time zone for, so that the
-        date-times were read as floating ones.
+    @ivar fileTzid:
+        The TZID the line had in the file, whether or not vobject has a time
+        zone for it, or None.  It doesn't apply to a floating one set since.
+    @ivar callerTzid:
+        The TZID the caller set with tzid_param, which does apply to a floating
+        date-time, or None.  Behaviors set params["TZID"] instead.
     @ivar lineNumber:
         An optional line number associated with the contentline.
     """
 
     setInCode = False  # for pickles from older versions
     readTzid = None
-    unknownTzid = None
+    fileTzid = None
+    callerTzid = None
 
     def __init__(self, name, params, value, group=None, encoded=False, isNative=False, lineNumber=None, *args, **kwds):
         """
@@ -581,6 +585,8 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
                 paramlist.extend(x[1:])
 
         list(map(updateTable, params))
+        if encoded and self.params.get("TZID"):
+            self.fileTzid = self.params["TZID"][0]
 
     @property
     def value(self):
@@ -617,7 +623,8 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
         self.encoded = copyit.encoded
         self.setInCode = copyit.setInCode
         self.readTzid = copyit.readTzid
-        self.unknownTzid = copyit.unknownTzid
+        self.fileTzid = copyit.fileTzid
+        self.callerTzid = copyit.callerTzid
         self.params = copy.copy(copyit.params)
         for k, v in self.params.items():
             self.params[k] = copy.copy(v)
@@ -669,6 +676,8 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
         """
         if name.endswith("_param"):
             stripped_name = toVName(name, 6, True)
+            if stripped_name == "TZID":
+                self.callerTzid = value[0] if type(value) is list and value else value or None
             if value is None:
                 if stripped_name not in self.singletonparams:
                     self.singletonparams.append(stripped_name)
@@ -682,7 +691,10 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
                     f"{name} must be a list, not None; use {name[:-4]} = None for a parameter without a value"
                 )
             if type(value) is list:
-                self.params[toVName(name, 10, True)] = value
+                stripped_name = toVName(name, 10, True)
+                if stripped_name == "TZID":
+                    self.callerTzid = value[0] if value else None
+                self.params[stripped_name] = value
             else:
                 raise TypeError(
                     f"{name} must be a list, not {type(value).__name__}; use {name[:-4]} to set a single value"
@@ -697,6 +709,8 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
     def __delattr__(self, name):
         if name.endswith("_param"):
             stripped_name = toVName(name, 6, True)
+            if stripped_name == "TZID":
+                self.callerTzid = None
             if stripped_name in self.singletonparams:
                 self.singletonparams.remove(stripped_name)
             else:
@@ -706,6 +720,8 @@ class ContentLine(VBase):  # pylint: disable=too-many-instance-attributes
                     raise AttributeError(stripped_name)
         elif name.endswith("_paramlist"):
             stripped_name = toVName(name, 10, True)
+            if stripped_name == "TZID":
+                self.callerTzid = None
             if stripped_name in self.singletonparams:
                 raise AttributeError(f"{stripped_name} has no values; use {name[:-4]} to delete it")
             try:
