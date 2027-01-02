@@ -826,9 +826,47 @@ class VCalendarComponentBehavior(valuetypes.PropertyValueTypes, behavior.Behavio
     valueTypes = valuetypes.ICALENDAR
     valueRequired = valuetypes.ICALENDAR_VALUE_REQUIRED
     base64Encoding = "BASE64"
-    valueNames = {"binary": "BINARY", "uri": "URI", "text": "TEXT", "duration": "DURATION"}
+    valueNames = {
+        name: name.upper() for name in "binary uri text duration date time date-time boolean integer float".split()
+    }
     # Everything but a URI: most have a behavior of their own instead.
     escapedTypes = frozenset(types[0] for types in valuetypes.ICALENDAR.values()) - {"uri"}
+
+    @classmethod
+    def unknownPropertyText(cls, line):
+        """Also dates, times and durations."""
+        value = line.value
+        if isinstance(value, datetime.datetime):
+            return dateTimeToString(value), "date-time"
+        if isinstance(value, datetime.date):
+            return dateToString(value), "date"
+        if isinstance(value, datetime.timedelta):
+            return timedeltaToString(value), "duration"
+        if isinstance(value, datetime.time):
+            if value.tzinfo is not None and not tzinfo_eq(value.tzinfo, utc):
+                raise ValueError("a time can't have a time zone other than UTC")
+            return value.strftime("%H%M%S") + ("Z" if value.tzinfo is not None else ""), "time"
+        return super().unknownPropertyText(line)
+
+    @classmethod
+    def fittedNative(cls, line):
+        """Also give a date-time in an unknown property its TZID."""
+        fitted = super().fittedNative(line)
+        if fitted is None or not isinstance(line.value, (datetime.date, datetime.time)):
+            return fitted
+        tzinfo = getattr(line.value, "tzinfo", None)
+        old = {line.readTzid, line.fileTzid} - {line.callerTzid}
+        if (
+            tzinfo is not None
+            or not isinstance(line.value, datetime.datetime)
+            or line.params.get("TZID") in [[tzid] for tzid in old]
+        ):
+            fitted["params"].pop("TZID", None)
+        if isinstance(line.value, datetime.datetime) and tzinfo is not None:
+            tzid = TimezoneComponent.registerTzinfo(tzinfo)
+            if tzid is not None and not tzinfo_eq(tzinfo, utc):
+                fitted["params"]["TZID"] = [tzid]
+        return fitted
 
     @classmethod
     def fittedDates(cls, line):
@@ -1426,7 +1464,11 @@ class VCalendar2_0(VCalendarComponentBehavior):
                     tzid = getattr(obj, "tzid_param", None)
                 if tzid:
                     table[tzid] = 1
-                    tzidYears.setdefault(toUnicode(tzid), []).extend(datetimeYears(obj.value))
+                    years = tzidYears.setdefault(toUnicode(tzid), [])
+                    years.extend(datetimeYears(obj.value))
+                    if obj.setInCode and isinstance(obj.value, str):
+                        # In an unknown property, it's text already: see fittedNative()
+                        years.extend(int(year) for year in re.findall(r"^([0-9]{4})[0-9]{4}T", obj.value))
             for child in obj.getChildren():
                 if obj.name != "VTIMEZONE":
                     findTzids(child, table)

@@ -460,7 +460,7 @@ class VCard3_0(valuetypes.PropertyValueTypes, VCardBehavior):
     valueTypes = valuetypes.VCARD_3_0
     base64Encoding = "b"
     # ENCODING says it's binary
-    valueNames = {"uri": "uri", "text": "text", "date": "date", "date-time": "date-time"}
+    valueNames = {name: name for name in ("uri", "text", "date", "time", "date-time", "boolean", "integer", "float")}
 
     @classmethod
     def valueType(cls, line):
@@ -577,6 +577,20 @@ class VCard3_0(valuetypes.PropertyValueTypes, VCardBehavior):
         if given == kind:
             return None
         return {"params": cls._withValue(line, line.params, kind)}
+
+    @classmethod
+    def unknownPropertyText(cls, line):
+        """Also dates and times."""
+        value = line.value
+        if not isinstance(value, (datetime.date, datetime.time)):
+            return super().unknownPropertyText(line)
+        if isinstance(value, datetime.time):
+            if cls.extendedDateForm:
+                return value.replace(microsecond=0).isoformat(), "time"
+            text = str(DateAndOrTime.from_python(value))
+            return text if cls._givenType(line) == "date-and-or-time" else text[1:], "time"
+        kind = "date-time" if isinstance(value, datetime.datetime) else "date"
+        return cls._dateText(line, value, kind), kind
 
     @classmethod
     def _dateText(cls, line, value, kind):
@@ -856,6 +870,7 @@ class VCard2_1(VCard3_0):
     valueTypes = valuetypes.VCARD_2_1
     base64Encoding = "BASE64"
     valueNames = {"uri": "URL"}
+    geoSeparator = ","
     # vCard 2.1 requires only VERSION: N "should" be there, FN is optional.
     # NICKNAME isn't a 2.1 property: left as text.
     knownChildren = {
@@ -1082,6 +1097,7 @@ class VCard4_0(VCard3_0):
     encodingRules = encodings.VCARD_4_0
     valueTypes = valuetypes.VCARD_4_0
     base64Encoding = None  # bytes are written as a data: URI: see dataUri()
+    geoSeparator = None  # it's a geo: URI
     extendedDateForm = False  # RFC 6350's basic form: 19960415, -0500
     tzOffsetValue = "utc-offset"  # RFC 6350 6.5.1: "Value and parameter MUST match"
     tzNameValue = None  # text is the default
@@ -1321,6 +1337,13 @@ registerBehavior(Label)
 class GEO(VCardBehavior):
     name = "GEO"
     description = "Geographical location"
+
+    @classmethod
+    def encode(cls, line):
+        """Refuse anything but text, rather than write it as Python shows it."""
+        if not isinstance(line.value, str):
+            raise unwritableValue(line)
+        super().encode(line)
 
 
 registerBehavior(GEO)

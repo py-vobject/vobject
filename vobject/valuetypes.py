@@ -17,10 +17,13 @@ have one fixed format:
 ``uri`` is spelled ``VALUE=URL`` in vCard 2.1.
 """
 
+import decimal
+import math
 import re
 
 from . import encodings
-from .values import Uri
+from .base import unwritableValue
+from .values import Geo, Uri
 
 
 def _text(names):
@@ -140,6 +143,23 @@ ICALENDAR_VALUE_REQUIRED = frozenset(("CONFERENCE", "IMAGE", "LINK", "REFRESH-IN
 # What a str must look like to be taken for a URI where it could be other text.
 _URI_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:\S+")
 
+# Value types that a value of another can keep, if the line's VALUE says so.
+_WIDER_TYPES = {
+    "integer": ("float",),
+    "date": ("date-and-or-time",),
+    "time": ("date-and-or-time",),
+    "date-time": ("date-and-or-time", "timestamp"),
+}
+
+
+def _numberText(number):
+    """An int or float as digits: RFC 5545 and RFC 6350 floats have no exponent."""
+    if isinstance(number, int):
+        return str(int(number))
+    if not math.isfinite(number):
+        raise ValueError("it must be finite")
+    return format(decimal.Decimal(repr(float(number))), "f")
+
 
 class PropertyValueTypes:
     """Mixin for a component's behavior: look its properties up in a table."""
@@ -182,10 +202,84 @@ class PropertyValueTypes:
             return None
         if not line.setInCode and line.readTzid is None and not isinstance(line.value, bytes):
             return None  # as it was read, like most lines
+        if line.setInCode and (not isinstance(line.value, (str, bytes)) or isinstance(line.value, Geo)):
+            native = cls.fittedNative(line)
+            if native is not None:
+                return native
         parameters = cls.fittedParameters(line)
         if parameters is not None:
             return {"params": parameters[0], "singletonparams": parameters[1]}
         return cls.fittedDates(line)
+
+    # What separates a GEO's latitude and longitude, or None for a geo: URI.
+    geoSeparator = ";"
+
+    @classmethod
+    def fittedNative(cls, line):
+        """
+        fittedLine() for a number, a GEO, or a typed value in an unknown
+        property, where VALUE says what it is.  None if it isn't one of those.
+        """
+        if line.behavior is not None and line.behavior.hasNative:
+            return None
+        allowed = cls.allowedValueTypes(line)
+        try:
+            if allowed is None:
+                written = cls.unknownPropertyText(line)
+            elif line.name.upper() == "GEO":
+                text = cls._geoText(line.value)
+                written = None if text is None else (text, allowed[0])
+            elif allowed[0] == "integer" and isinstance(line.value, int) and not isinstance(line.value, bool):
+                written = str(int(line.value)), "integer"
+            else:
+                return None
+        except ValueError as exc:
+            raise unwritableValue(line, exc) from exc
+        if written is None:
+            return None
+        text, kind = written
+        params, singles = cls._withoutEncoding(line)
+        if cls._givenType(line) not in (kind, *_WIDER_TYPES.get(kind, ())):
+            if allowed is None and kind not in cls.valueNames:
+                return None  # nothing could say what it is
+            params = cls._withValue(line, params, kind)
+        return {"value": text, "params": params, "singletonparams": singles}
+
+    @classmethod
+    def unknownPropertyText(cls, line):
+        """Return ``(text, value type)`` for an unknown property's Python value, or None."""
+        value = line.value
+        if isinstance(value, bool):
+            return str(value).upper(), "boolean"
+        if isinstance(value, int):
+            return str(int(value)), "integer"
+        if isinstance(value, float):
+            return _numberText(value), "float"
+        if isinstance(value, Geo) and value.is_uri:
+            return str(value), "uri"
+        return None
+
+    @classmethod
+    def _geoText(cls, value):
+        """A GEO's text for a Geo or a (latitude, longitude), or None if value isn't one."""
+        if isinstance(value, Geo):
+            if value.is_uri if cls.geoSeparator is None else cls.geoSeparator in value and not value.is_uri:
+                return str(value)
+            if value.altitude is not None or (value.is_uri and ";" in value):
+                raise ValueError("only vCard 4.0 can have more than a latitude and longitude")
+            value = value.latitude, value.longitude
+        elif (
+            not isinstance(value, (tuple, list))
+            or len(value) not in (2, 3)
+            or not all(isinstance(part, (int, float)) and not isinstance(part, bool) for part in value)
+        ):
+            return None
+        uri = Geo("geo:" + ",".join(_numberText(part) for part in value))  # checks the range
+        if cls.geoSeparator is None:
+            return str(uri)
+        if len(value) != 2:
+            raise ValueError("only vCard 4.0 can have an altitude")
+        return cls.geoSeparator.join(_numberText(part) for part in value)
 
     @classmethod
     def fittedDates(cls, line):

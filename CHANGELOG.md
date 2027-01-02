@@ -242,6 +242,20 @@ More Details
     `BDAY;VALUE=text:circa 1800` is set to a `date`.
   * Values that can't be written, such as a `timedelta` in a `BDAY`, raise
     `NativeValueError` instead of being written as Python shows them.
+* Numbers, coordinates and typed values in unknown properties can be set from
+  code, too.
+  * `event.sequence.value = 3` works, as do `PRIORITY`, `PERCENT-COMPLETE` and
+    `REPEAT`.  It raised an error.
+  * `GEO` can be a latitude and longitude: `(1.5, 2.5)` is written as
+    `GEO:1.5;2.5`, or `GEO:geo:1.5,2.5` in vCard 4.0.  So is a
+    `vobject.values.Geo`, whichever version it came from.  Other types raise
+    `NativeValueError`: they were written as Python shows them, as in
+    `GEO:(1.5, 2.5)`.
+  * A `date`, `datetime`, `time`, `bool`, `int` or `float` in an unknown
+    property gets the `VALUE` that says what it is, as in
+    `X-FOO;VALUE=DATE:20270102`, and in iCalendar so does a `timedelta`.  They
+    raised an error, and still do in vCard 2.1, which has no such `VALUE`s.
+  * Reading hasn't changed: `SEQUENCE:3` is still read as `"3"`.
 * Setting a line's `value` also updates its `encoded` and `isNative`, so a
   `datetime` can be set on a line read with `transform=False`.
   * Behaviour change: to set a value that's already escaped or encoded, set
