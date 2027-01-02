@@ -138,6 +138,8 @@ More Details
   earlier than the occurrence.
 * `getrruleset()` includes the day of a DATE-valued UNTIL when DTSTART is a
   floating DATE-TIME, as it does when DTSTART has a timezone.
+* A date-time in a timezone without a name, such as `tz.tzoffset(None, 19800)`
+  from dateutil's parsers, keeps its offset instead of being written as floating.
 * A VTIMEZONE generated for a `datetime.timezone` has a STANDARD component.
   It had only a DAYLIGHT one, which says that DST always applies.
 * `getrruleset()` no longer raises `ValueError` for some HOURLY, MINUTELY
