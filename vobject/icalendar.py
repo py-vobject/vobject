@@ -41,6 +41,7 @@ from .base import (
     registerBehavior,
     strictReading,
     unreadableValue,
+    unwritableValue,
     valueProblem,
 )
 from .deprecation import deprecated_names
@@ -812,6 +813,8 @@ class TextBehavior(behavior.Behavior):
                 )
             elif isTextValue(line):
                 line.value = backslashEscape(line.value)
+            elif not isinstance(line.value, str):
+                raise unwritableValue(line)
             line.encoded = True
 
 
@@ -821,8 +824,107 @@ class VCalendarComponentBehavior(valuetypes.PropertyValueTypes, behavior.Behavio
     paramCaretEscaping = True  # RFC 6868 updates RFC 5545
 
     valueTypes = valuetypes.ICALENDAR
+    valueRequired = valuetypes.ICALENDAR_VALUE_REQUIRED
+    base64Encoding = "BASE64"
+    valueNames = {
+        name: name.upper() for name in "binary uri text duration date time date-time boolean integer float".split()
+    }
     # Everything but a URI: most have a behavior of their own instead.
     escapedTypes = frozenset(types[0] for types in valuetypes.ICALENDAR.values()) - {"uri"}
+
+    @classmethod
+    def unknownPropertyText(cls, line):
+        """Also dates, times and durations."""
+        value = line.value
+        if isinstance(value, datetime.datetime):
+            return dateTimeToString(value), "date-time"
+        if isinstance(value, datetime.date):
+            return dateToString(value), "date"
+        if isinstance(value, datetime.timedelta):
+            return timedeltaToString(value), "duration"
+        if isinstance(value, datetime.time):
+            if value.tzinfo is not None and not tzinfo_eq(value.tzinfo, utc):
+                raise ValueError("a time can't have a time zone other than UTC")
+            return value.strftime("%H%M%S") + ("Z" if value.tzinfo is not None else ""), "time"
+        return super().unknownPropertyText(line)
+
+    @classmethod
+    def fittedNative(cls, line):
+        """Also give a date-time in an unknown property its TZID."""
+        fitted = super().fittedNative(line)
+        if fitted is None or not isinstance(line.value, (datetime.date, datetime.time)):
+            return fitted
+        tzinfo = getattr(line.value, "tzinfo", None)
+        old = {line.readTzid, line.fileTzid} - {line.callerTzid}
+        if (
+            tzinfo is not None
+            or not isinstance(line.value, datetime.datetime)
+            or line.params.get("TZID") in [[tzid] for tzid in old]
+        ):
+            fitted["params"].pop("TZID", None)
+        if isinstance(line.value, datetime.datetime) and tzinfo is not None:
+            tzid = TimezoneComponent.registerTzinfo(tzinfo)
+            if tzid is not None and not tzinfo_eq(tzinfo, utc):
+                fitted["params"]["TZID"] = [tzid]
+        return fitted
+
+    @classmethod
+    def fittedDates(cls, line):
+        """
+        Convert a date or duration set from code as text, such as "20260131",
+        to the Python value that says which VALUE it needs; write one that
+        this property has no native form for; and drop the TZID that line was
+        read with if it's now a floating date-time.
+        """
+        value, params = line.value, line.params
+        readText = getattr(line.behavior, "valueFromText", None)
+        if line.isNative and line.setInCode and isinstance(value, str) and value and readText is not None:
+            try:
+                value = readText(value)
+            except (VObjectError, ValueError):
+                return None  # validating, or writing it, reports the problem
+        elif not line.isNative:
+            kind = cls.defaultValueType(line)
+            if kind == "duration" and isinstance(value, datetime.timedelta):
+                value = timedeltaToString(value)
+            elif kind == "date-time" and isinstance(value, datetime.datetime):
+                value = dateTimeToString(value, convertToUTC=True)
+            if value is not line.value:
+                params = cls._withValue(line, params, kind)
+        # Without setInCode, it can only be a list that was changed in place
+        oldTzids = {line.readTzid, line.fileTzid if line.setInCode else None} - {None, line.callerTzid}
+        if oldTzids and _isFloating(value):
+            stale = [name for name in _TZID_PARAMETERS if params.get(name) in [[tzid] for tzid in oldTzids]]
+            params = {name: values for name, values in params.items() if name not in stale}
+        if value is line.value and params == line.params:
+            return None
+        # Writing changes the parameters, so give it copies
+        return {"value": value, "params": {name: list(values) for name, values in params.items()}}
+
+
+# Where a line's TZID is: vobject's own name for it is used while the value is
+# a Python object, except in RDATE and EXDATE.
+_TZID_PARAMETERS = ("TZID", "X-VOBJ-ORIGINAL-TZID")
+
+
+def _dateTimesIn(value):
+    """The datetimes in a native value: one, or a list of them or of periods."""
+    items = value if isinstance(value, list) else [value]
+    parts = (part for item in items for part in (item if isinstance(item, tuple) else (item,)))
+    return [part for part in parts if isinstance(part, datetime.datetime)]
+
+
+def _isFloating(value):
+    """True if value has date-times, and none of them has a time zone."""
+    found = _dateTimesIn(value)
+    return bool(found) and all(part.tzinfo is None for part in found)
+
+
+def _noteTzid(line, tzid):
+    """Remember that line's date-times got their time zone from tzid, if they did."""
+    known = tzid and any(part.tzinfo is not None for part in _dateTimesIn(line.value))
+    if known or line.readTzid is not None:
+        line.readTzid = tzid if known else None
 
 
 class RecurringBehavior(VCalendarComponentBehavior):
@@ -874,6 +976,11 @@ class DateTimeBehavior(behavior.Behavior):
     hasNative = True
     invalidValueCode = "invalid-date"
 
+    @staticmethod
+    def valueFromText(text):
+        """The Python value for text set from code; raises an error if it isn't a valid one."""
+        return stringToDateTime(text, strict=True)
+
     @classmethod
     def lineValidate(cls, line, raiseException, complainUnrecognized):
         if isinstance(line.value, str):
@@ -909,9 +1016,10 @@ class DateTimeBehavior(behavior.Behavior):
         obj.value = value
         if obj.value.tzinfo is None:
             obj.params["X-VOBJ-FLOATINGTIME-ALLOWED"] = ["TRUE"]
+        _noteTzid(obj, getattr(obj, "tzid_param", None))
         if obj.params.get("TZID"):
             # Keep a copy of the original TZID around
-            obj.params["X-VOBJ-ORIGINAL-TZID"] = [obj.params["TZID"]]
+            obj.params["X-VOBJ-ORIGINAL-TZID"] = obj.params["TZID"]
             del obj.params["TZID"]
         return obj
 
@@ -925,16 +1033,23 @@ class DateTimeBehavior(behavior.Behavior):
             tzid = TimezoneComponent.registerTzinfo(obj.value.tzinfo)
             obj.value = dateTimeToString(obj.value, cls.forceUTC)
             if not cls.forceUTC and tzid is not None:
-                obj.tzid_param = tzid
+                obj.params["TZID"] = [tzid]
             if obj.value.endswith("Z"):
                 # RFC 5545 3.2.19: TZID must not be applied to a UTC value
                 _removeTzid(obj)
             if obj.params.get("X-VOBJ-ORIGINAL-TZID"):
                 if not hasattr(obj, "tzid_param"):
-                    obj.tzid_param = obj.x_vobj_original_tzid_param
+                    obj.params["TZID"] = [obj.x_vobj_original_tzid_param]
                 del obj.params["X-VOBJ-ORIGINAL-TZID"]
 
         return obj
+
+
+def _dateFromText(text):
+    """The date or datetime that text means, going by its form."""
+    if re.fullmatch(r"[0-9]{8}", text):
+        return stringToDate(text, strict=True)
+    return stringToDateTime(text, strict=True)
 
 
 class UTCDateTimeBehavior(DateTimeBehavior):
@@ -952,6 +1067,11 @@ class DateOrDateTimeBehavior(behavior.Behavior):
 
     hasNative = True
     invalidValueCode = "invalid-date"
+
+    @staticmethod
+    def valueFromText(text):
+        """The Python value for text set from code; raises an error if it isn't a valid one."""
+        return _dateFromText(text)
 
     @classmethod
     def lineValidate(cls, line, raiseException, complainUnrecognized):
@@ -984,10 +1104,12 @@ class DateOrDateTimeBehavior(behavior.Behavior):
             return obj
         obj.value = obj.value
         obj.value = parseDtstart(obj, allowSignatureMismatch=True)
+        _noteTzid(obj, getattr(obj, "tzid_param", None))
         if getattr(obj, "value_param", "DATE-TIME").upper() == "DATE-TIME" and hasattr(obj, "tzid_param"):
             # Keep a copy of the original TZID around
             obj.params["X-VOBJ-ORIGINAL-TZID"] = [obj.tzid_param]
-            del obj.tzid_param
+            if obj.params.pop("TZID", None) is None:
+                del obj.tzid_param  # it has no value
         return obj
 
     @staticmethod
@@ -1053,7 +1175,13 @@ class MultiDateBehavior(behavior.Behavior):
             obj.value = _readEach(valTexts, lambda x: stringToDateTime(x, tzinfo))
         elif valueParam == "PERIOD":
             obj.value = _readEach(valTexts, lambda x: stringToPeriod(x, tzinfo))
+        _noteTzid(obj, getattr(obj, "tzid_param", None))
         return obj
+
+    @staticmethod
+    def valueFromText(text):
+        """The Python value for text set from code; raises an error if it isn't a valid one."""
+        return [_dateFromText(item) if "/" not in item else stringToPeriod(item) for item in text.split(",")]
 
     @staticmethod
     def _valueType(val):
@@ -1197,7 +1325,7 @@ class MultiDateBehavior(behavior.Behavior):
         if tzinfo is not None:
             tzid = TimezoneComponent.registerTzinfo(tzinfo)
             if tzid is not None:
-                obj.tzid_param = tzid
+                obj.params["TZID"] = [tzid]
 
         if valueType == "PERIOD":
             obj.value_param = "PERIOD"
@@ -1336,7 +1464,11 @@ class VCalendar2_0(VCalendarComponentBehavior):
                     tzid = getattr(obj, "tzid_param", None)
                 if tzid:
                     table[tzid] = 1
-                    tzidYears.setdefault(toUnicode(tzid), []).extend(datetimeYears(obj.value))
+                    years = tzidYears.setdefault(toUnicode(tzid), [])
+                    years.extend(datetimeYears(obj.value))
+                    if obj.setInCode and isinstance(obj.value, str):
+                        # In an unknown property, it's text already: see fittedNative()
+                        years.extend(int(year) for year in re.findall(r"^([0-9]{4})[0-9]{4}T", obj.value))
             for child in obj.getChildren():
                 if obj.name != "VTIMEZONE":
                     findTzids(child, table)
@@ -1876,6 +2008,14 @@ class Duration(behavior.Behavior):
                 raise InvalidValueError("DURATION must have a single duration string.", code="invalid-duration")
 
     @staticmethod
+    def valueFromText(text):
+        """The Python value for text set from code; raises an error if it isn't a valid one."""
+        durations = stringToDurations(text, strict=True)
+        if len(durations) != 1:
+            raise ValueError("expected a DURATION, such as PT15M")
+        return durations[0]
+
+    @staticmethod
     def transformFromNative(obj):
         """
         Replace the datetime.timedelta in obj.value with an RFC2445 string.
@@ -1938,6 +2078,13 @@ class Trigger(behavior.Behavior):
             raise InvalidValueError("VALUE must be DURATION or DATE-TIME", code="invalid-value")
 
     @staticmethod
+    def valueFromText(text):
+        """The Python value for text set from code; raises an error if it isn't a valid one."""
+        if isDuration(text):
+            return Duration.valueFromText(text)
+        return stringToDateTime(text, strict=True)
+
+    @staticmethod
     def transformFromNative(obj):
         if type(obj.value) is datetime.datetime:
             obj.value_param = "DATE-TIME"
@@ -1974,6 +2121,11 @@ class PeriodBehavior(behavior.Behavior):
         obj.value = _readEach(obj.value.split(","), lambda x: stringToPeriod(x, tzinfo))
         return obj
 
+    @staticmethod
+    def valueFromText(text):
+        """The Python value for text set from code; raises an error if it isn't a valid one."""
+        return [stringToPeriod(item) for item in text.split(",")]
+
     @classmethod
     def transformFromNative(cls, obj):
         """
@@ -1987,7 +2139,7 @@ class PeriodBehavior(behavior.Behavior):
             if transformed:
                 tzid = TimezoneComponent.registerTzinfo(tup[0].tzinfo)  # pylint:disable=W0631
                 if not cls.forceUTC and tzid is not None:
-                    obj.tzid_param = tzid
+                    obj.params["TZID"] = [tzid]
 
             obj.value = ",".join(transformed)
             if cls.forceUTC and transformed and tup[0].tzinfo is not None:  # pylint:disable=W0631

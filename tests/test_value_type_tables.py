@@ -79,6 +79,9 @@ SPECIAL = {
     [
         ("rfc2426-vcard-3.0.txt", "Type name", "Type value", valuetypes.VCARD_3_0, 25),
         ("rfc6350-vcard-4.0.txt", r"6\.\d+\.\d+\.", "Value type", valuetypes.VCARD_4_0, 30),
+        ("rfc6474-vcard-place-of-birth-death.txt", "Property name", "Value type", valuetypes.VCARD_4_0, 3),
+        ("rfc6715-vcard-oma-cab.txt", "Property name", "Value type", valuetypes.VCARD_4_0, 4),
+        ("rfc8605-vcard-format-extensions.txt", "Property name", "Value type", valuetypes.VCARD_4_0, 1),
         ("rfc9554-vcard-jscontact-ext.txt", "Property name", "Value type", valuetypes.VCARD_4_0, 5),
         ("rfc5545-icalendar-2.0-bis.txt", "Property Name", "Value Type", valuetypes.ICALENDAR, 45),
         ("rfc7953-availability.txt", "Property Name", "Value Type", valuetypes.ICALENDAR, 1),

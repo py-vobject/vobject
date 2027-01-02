@@ -358,6 +358,8 @@ class VCardTextBehavior(behavior.Behavior):
                 )
             elif isTextValue(line):
                 line.value = escapeText(line, line.value)
+            elif not isinstance(line.value, (str, bytes)):
+                raise unwritableValue(line)
             line.encoded = True
 
 
@@ -382,6 +384,9 @@ _TYPED_VALUE_TYPES = (
 # Value types read as DateAndOrTime: in 3.0, BDAY and REV may be either a
 # date or a date-time whatever the VALUE says.
 _DATE_TIME_TYPES = ("date-and-or-time", "date", "time", "date-time")
+
+# A date, or a date-time (with group 1), in ISO 8601's basic or extended form
+_ISO_DATE_RE = re.compile(r"\d{4}-?\d\d-?\d\d(T\d\d:?\d\d(?::?\d\d)?\S*)?")
 
 _URI_ESCAPE_RE = re.compile(r"\\([,;:\\])")
 
@@ -453,6 +458,9 @@ class VCard3_0(valuetypes.PropertyValueTypes, VCardBehavior):
 
     # Properties whose default value type isn't text.
     valueTypes = valuetypes.VCARD_3_0
+    base64Encoding = "b"
+    # ENCODING says it's binary
+    valueNames = {name: name for name in ("uri", "text", "date", "time", "date-time", "boolean", "integer", "float")}
 
     @classmethod
     def valueType(cls, line):
@@ -541,6 +549,50 @@ class VCard3_0(valuetypes.PropertyValueTypes, VCardBehavior):
         return cls._dateText(line, value, kind), None
 
     @classmethod
+    def fittedDates(cls, line):
+        """
+        Replace a VALUE that contradicts a date set from code.  One that's
+        missing isn't added: RFC 2426's own examples leave it out, as in
+        BDAY:1953-10-15T23:10:00Z.
+        """
+        given, default = cls._givenType(line), cls.defaultValueType(line)
+        value = line.value
+        if given is None or not line.setInCode or default not in (*_DATE_TIME_TYPES, "timestamp"):
+            return None
+        if isinstance(value, datetime.datetime):
+            kind = "date-time"
+        elif isinstance(value, datetime.date):
+            kind = "date"
+        elif isinstance(value, str) and default in ("date", "date-time"):
+            match = _ISO_DATE_RE.fullmatch(value)
+            if match is None:
+                return None
+            kind = "date-time" if match.group(1) else "date"
+        elif isinstance(value, datetime.time):
+            kind = "time"
+        else:
+            return None
+        if default not in ("date", "date-time"):
+            kind = default  # vCard 4.0's types cover them all
+        if given == kind:
+            return None
+        return {"params": cls._withValue(line, line.params, kind)}
+
+    @classmethod
+    def unknownPropertyText(cls, line):
+        """Also dates and times."""
+        value = line.value
+        if not isinstance(value, (datetime.date, datetime.time)):
+            return super().unknownPropertyText(line)
+        if isinstance(value, datetime.time):
+            if cls.extendedDateForm:
+                return value.replace(microsecond=0).isoformat(), "time"
+            text = str(DateAndOrTime.from_python(value))
+            return text if cls._givenType(line) == "date-and-or-time" else text[1:], "time"
+        kind = "date-time" if isinstance(value, datetime.datetime) else "date"
+        return cls._dateText(line, value, kind), kind
+
+    @classmethod
     def _dateText(cls, line, value, kind):
         is_datetime = isinstance(value, datetime.datetime)
         is_time = isinstance(value, datetime.time)
@@ -606,13 +658,14 @@ class VCard3_0(valuetypes.PropertyValueTypes, VCardBehavior):
             if native is not None:
                 text, value_type = native
                 saved.append((line, line.value, line.params))
-                line.value = text
+                line.storeValue(text)
                 if value_type is not None:
                     line.params = {**line.params, "VALUE": [value_type]}
 
         def undo():
             for line, value, params in reversed(saved):
-                line.value, line.params = value, params
+                line.storeValue(value)
+                line.params = params
 
         return undo if saved else None
 
@@ -620,7 +673,7 @@ class VCard3_0(valuetypes.PropertyValueTypes, VCardBehavior):
     def after_read(cls, obj):
         """Give values their value type's class (see typedValue())."""
         for line in obj.lines():
-            line.value = cls.typedValue(line)
+            line.storeValue(cls.typedValue(line))
 
     @classmethod
     def structuredProblem(cls, line):
@@ -815,6 +868,9 @@ class VCard2_1(VCard3_0):
         return _preferenceOf(_typesOf21(line))
 
     valueTypes = valuetypes.VCARD_2_1
+    base64Encoding = "BASE64"
+    valueNames = {"uri": "URL"}
+    geoSeparator = ","
     # vCard 2.1 requires only VERSION: N "should" be there, FN is optional.
     # NICKNAME isn't a 2.1 property: left as text.
     knownChildren = {
@@ -1040,6 +1096,8 @@ class VCard4_0(VCard3_0):
     versionString = "4.0"
     encodingRules = encodings.VCARD_4_0
     valueTypes = valuetypes.VCARD_4_0
+    base64Encoding = None  # bytes are written as a data: URI: see dataUri()
+    geoSeparator = None  # it's a geo: URI
     extendedDateForm = False  # RFC 6350's basic form: 19960415, -0500
     tzOffsetValue = "utc-offset"  # RFC 6350 6.5.1: "Value and parameter MUST match"
     tzNameValue = None  # text is the default
@@ -1093,7 +1151,8 @@ class VCard4_0(VCard3_0):
         """
         if not isinstance(line.value, bytes) or encodings.transferEncoding(line) not in (encodings.BASE64, None):
             return None
-        if cls.defaultValueType(line) != "uri":
+        unknown = cls.allowedValueTypes(line) is None
+        if cls.defaultValueType(line) != "uri" and not unknown:
             return None
         params = {k: list(v) for k, v in line.params.items() if k not in ("ENCODING", "VALUE")}
         singles = [p for p in line.singletonparams if p.upper() not in encodings.BARE_ENCODINGS]
@@ -1110,6 +1169,8 @@ class VCard4_0(VCard3_0):
             if not params["TYPE"]:
                 del params["TYPE"]
         singles = [p for p in singles if not _isFormatType(p)]
+        if unknown:
+            params["VALUE"] = ["uri"]  # its default is text
         return params, singles, Uri.from_data(line.value, media_type)
 
     @classmethod
@@ -1125,7 +1186,8 @@ class VCard4_0(VCard3_0):
             data_uri = cls.dataUri(line)
             if data_uri is not None:
                 converted.append((line, line.params, line.singletonparams, line.value))
-                line.params, line.singletonparams, line.value = data_uri
+                line.params, line.singletonparams, value = data_uri
+                line.storeValue(value)
         undoParent = super().conform(obj, transfer_encoding, output, charset)
         saved = []
         for line in obj.lines():
@@ -1139,7 +1201,8 @@ class VCard4_0(VCard3_0):
                 line.params = params
             undoParent()
             for line, params, singles, value in reversed(converted):
-                line.params, line.singletonparams, line.value = params, singles, value
+                line.params, line.singletonparams = params, singles
+                line.storeValue(value)
 
         return undo
 
@@ -1275,6 +1338,13 @@ class GEO(VCardBehavior):
     name = "GEO"
     description = "Geographical location"
 
+    @classmethod
+    def encode(cls, line):
+        """Refuse anything but text, rather than write it as Python shows it."""
+        if not isinstance(line.value, str):
+            raise unwritableValue(line)
+        super().encode(line)
+
 
 registerBehavior(GEO)
 
@@ -1329,7 +1399,7 @@ class Photo(VCardBinaryBehavior):
         """
         if wacky_apple_photo_serialize:
             lineLength = REALLY_LARGE
-        VCardTextBehavior.serialize(obj, buf, lineLength, validate, *args, **kwargs)
+        return VCardTextBehavior.serialize(obj, buf, lineLength, validate, *args, **kwargs)
 
 
 registerBehavior(Photo)

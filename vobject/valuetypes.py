@@ -17,6 +17,14 @@ have one fixed format:
 ``uri`` is spelled ``VALUE=URL`` in vCard 2.1.
 """
 
+import decimal
+import math
+import re
+
+from . import encodings
+from .base import unwritableValue
+from .values import Geo, Uri
+
 
 def _text(names):
     return dict.fromkeys(names.split(), ("text",))
@@ -128,6 +136,31 @@ ICALENDAR = {
 }
 
 
+# These need a VALUE parameter even for the first type listed (RFC 7986 and
+# RFC 9253).
+ICALENDAR_VALUE_REQUIRED = frozenset(("CONFERENCE", "IMAGE", "LINK", "REFRESH-INTERVAL", "SOURCE"))
+
+# What a str must look like to be taken for a URI where it could be other text.
+_URI_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:\S+")
+
+# Value types that a value of another can keep, if the line's VALUE says so.
+_WIDER_TYPES = {
+    "integer": ("float",),
+    "date": ("date-and-or-time",),
+    "time": ("date-and-or-time",),
+    "date-time": ("date-and-or-time", "timestamp"),
+}
+
+
+def _numberText(number):
+    """An int or float as digits: RFC 5545 and RFC 6350 floats have no exponent."""
+    if isinstance(number, int):
+        return str(int(number))
+    if not math.isfinite(number):
+        raise ValueError("it must be finite")
+    return format(decimal.Decimal(repr(float(number))), "f")
+
+
 class PropertyValueTypes:
     """Mixin for a component's behavior: look its properties up in a table."""
 
@@ -150,3 +183,209 @@ class PropertyValueTypes:
     def defaultValueType(cls, line):
         """line's value type without a VALUE parameter: text if unknown."""
         return (cls.allowedValueTypes(line) or ("text",))[0]
+
+    # How this format writes bytes: the ENCODING for base64, or None if it
+    # has none.
+    base64Encoding = None
+    # How VALUE names the types fittedParameters() may have to name.
+    valueNames = {}
+    # Properties that need VALUE even for their default type.
+    valueRequired = frozenset()
+
+    @classmethod
+    def fittedLine(cls, line):
+        """
+        Return the attributes of line to change while it's written, as a dict,
+        or None if it's right as it is.
+        """
+        if line.encoded:
+            return None
+        if not line.setInCode and line.readTzid is None and not isinstance(line.value, bytes):
+            return None  # as it was read, like most lines
+        if line.setInCode and (not isinstance(line.value, (str, bytes)) or isinstance(line.value, Geo)):
+            native = cls.fittedNative(line)
+            if native is not None:
+                return native
+        parameters = cls.fittedParameters(line)
+        if parameters is not None:
+            return {"params": parameters[0], "singletonparams": parameters[1]}
+        return cls.fittedDates(line)
+
+    # What separates a GEO's latitude and longitude, or None for a geo: URI.
+    geoSeparator = ";"
+
+    @classmethod
+    def fittedNative(cls, line):
+        """
+        fittedLine() for a number, a GEO, or a typed value in an unknown
+        property, where VALUE says what it is.  None if it isn't one of those.
+        """
+        if line.behavior is not None and line.behavior.hasNative:
+            return None
+        allowed = cls.allowedValueTypes(line)
+        try:
+            if allowed is None:
+                written = cls.unknownPropertyText(line)
+            elif line.name.upper() == "GEO":
+                text = cls._geoText(line.value)
+                written = None if text is None else (text, allowed[0])
+            elif allowed[0] == "integer" and isinstance(line.value, int) and not isinstance(line.value, bool):
+                written = str(int(line.value)), "integer"
+            else:
+                return None
+        except ValueError as exc:
+            raise unwritableValue(line, exc) from exc
+        if written is None:
+            return None
+        text, kind = written
+        params, singles = cls._withoutEncoding(line)
+        if cls._givenType(line) not in (kind, *_WIDER_TYPES.get(kind, ())):
+            if allowed is None and kind not in cls.valueNames:
+                return None  # nothing could say what it is
+            params = cls._withValue(line, params, kind)
+        return {"value": text, "params": params, "singletonparams": singles}
+
+    @classmethod
+    def unknownPropertyText(cls, line):
+        """Return ``(text, value type)`` for an unknown property's Python value, or None."""
+        value = line.value
+        if isinstance(value, bool):
+            return str(value).upper(), "boolean"
+        if isinstance(value, int):
+            return str(int(value)), "integer"
+        if isinstance(value, float):
+            return _numberText(value), "float"
+        if isinstance(value, Geo) and value.is_uri:
+            return str(value), "uri"
+        return None
+
+    @classmethod
+    def _geoText(cls, value):
+        """A GEO's text for a Geo or a (latitude, longitude), or None if value isn't one."""
+        if isinstance(value, Geo):
+            if value.is_uri if cls.geoSeparator is None else cls.geoSeparator in value and not value.is_uri:
+                return str(value)
+            if value.altitude is not None or (value.is_uri and ";" in value):
+                raise ValueError("only vCard 4.0 can have more than a latitude and longitude")
+            value = value.latitude, value.longitude
+        elif (
+            not isinstance(value, (tuple, list))
+            or len(value) not in (2, 3)
+            or not all(isinstance(part, (int, float)) and not isinstance(part, bool) for part in value)
+        ):
+            return None
+        uri = Geo("geo:" + ",".join(_numberText(part) for part in value))  # checks the range
+        if cls.geoSeparator is None:
+            return str(uri)
+        if len(value) != 2:
+            raise ValueError("only vCard 4.0 can have an altitude")
+        return cls.geoSeparator.join(_numberText(part) for part in value)
+
+    @classmethod
+    def fittedDates(cls, line):
+        """fittedLine() for dates, times and durations, which differ between formats."""
+        return None
+
+    @classmethod
+    def fittedParameters(cls, line):
+        """
+        Return ``(params, singletonparams)`` with the VALUE and ENCODING that
+        line's value needs, or None if its own are right (or this can't tell).
+
+        Bytes are binary, a Uri is a URI, and any other str has the property's
+        default type or, if that's binary, text or a URI, whichever the
+        property allows.  VALUE and ENCODING stay as they are if they suit the
+        value.  A value read from a file isn't second-guessed, unless it's
+        bytes that couldn't be written otherwise.
+        """
+        if isinstance(line.value, bytes):
+            fitted = cls._binaryParameters(line)
+        elif isinstance(line.value, str) and line.setInCode:
+            fitted = cls._stringParameters(line)
+        else:
+            return None
+        return None if fitted == (line.params, line.singletonparams) else fitted
+
+    @staticmethod
+    def _givenType(line):
+        """The type line's VALUE names, in lower case, or None without one."""
+        values = line.params.get("VALUE")
+        if not values:
+            return None
+        kind = str(values[0]).lower()
+        return "uri" if kind == "url" else kind
+
+    @classmethod
+    def _withValue(cls, line, params, kind):
+        """params with the VALUE that says line's value is a kind, if it needs one."""
+        params = {name: values for name, values in params.items() if name != "VALUE"}
+        name = line.name.upper()
+        needed = cls.allowedValueTypes(line) is None or kind != cls.defaultValueType(line)
+        if (needed or name in cls.valueRequired) and kind in cls.valueNames:
+            params["VALUE"] = [cls.valueNames[kind]]
+        return params
+
+    @classmethod
+    def _withoutEncoding(cls, line):
+        """line's (params, singletonparams) without its ENCODING."""
+        params = {name: values for name, values in line.params.items() if name != "ENCODING"}
+        return params, [p for p in line.singletonparams if p.upper() not in encodings.BARE_ENCODINGS]
+
+    @classmethod
+    def _binaryParameters(cls, line):
+        allowed = cls.allowedValueTypes(line)
+        if cls.base64Encoding is None or (allowed is not None and "binary" not in allowed):
+            return None
+        named = encodings.encodingsNamed(line)
+        rules = getattr(cls, "encodingRules", None)
+        if named == [encodings.QUOTED_PRINTABLE] and rules and encodings.QUOTED_PRINTABLE not in rules.allowed:
+            named = []  # vCard 3.0 can't write it
+        if named and not (line.setInCode and named == [encodings.BASE64]):
+            return None
+        params, singles = line.params, line.singletonparams
+        if not named:
+            params, singles = cls._withoutEncoding(line)
+            params["ENCODING"] = [cls.base64Encoding]
+        if cls._givenType(line) not in ("binary", "inline"):  # vCard 2.1 has INLINE
+            params = cls._withValue(line, params, "binary")
+        return params, singles
+
+    @classmethod
+    def _stringParameters(cls, line):
+        allowed = cls.allowedValueTypes(line)
+        given = cls._givenType(line)
+        isUri = isinstance(line.value, Uri) and (allowed is None or "uri" in allowed)
+        if allowed is None and not isUri:
+            return None
+        looksLikeUri = isUri or _URI_RE.fullmatch(line.value) is not None
+        params, singles = line.params, line.singletonparams
+        if encodings.encodingsNamed(line) == [encodings.BASE64]:
+            canBeData = isUri or "binary" in allowed or allowed[0] == "uri"
+            if not (canBeData and looksLikeUri):
+                return None  # text to write as base64, as its ENCODING says
+            params, singles = cls._withoutEncoding(line)
+
+        if isUri:
+            kind = "uri"
+        elif allowed[0] != "binary":
+            kind = allowed[0]
+        else:
+            kind = "text" if "text" in allowed else "uri"
+        if cls._suitsString(given, kind, allowed, looksLikeUri):
+            return params, singles
+        return cls._withValue(line, params, kind), singles
+
+    @staticmethod
+    def _suitsString(given, kind, allowed, looksLikeUri):
+        """
+        True if a str that would be written as kind can keep the VALUE it has,
+        given; allowed is the types its property can have (None for any).
+        """
+        if given is None or given == "binary":
+            return False
+        if allowed is None:
+            return True
+        if given == "uri" and kind == "text":
+            return "uri" in allowed and looksLikeUri
+        # Other properties aren't this method's business, such as a date
+        return given in allowed or not {"binary", "uri"} & set(allowed)

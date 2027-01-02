@@ -210,8 +210,58 @@ More Details
   * `bytes` set from code, as in `card.photo.value = data`, are written as a
     `data:` URI too, without needing `ENCODING=b`.  They were written as
     Python shows them, `PHOTO:b'\xff\xd8...'`.  Where `bytes` can't be
-    written, such as `PHOTO;VALUE=uri` in vCard 3.0, `serialize()` raises
-    `NativeValueError`.
+    written, such as in a `NOTE`, `serialize()` raises `NativeValueError`.
+* `serialize()` works out the `VALUE` and `ENCODING` that `bytes` and URLs set
+  from code need, in every version, so code doesn't have to set them.
+  * `bytes` in a `PHOTO`, `LOGO`, `SOUND`, `KEY`, `ATTACH`, `IMAGE` or unknown
+    property are written as base64, as in `PHOTO;ENCODING=b:...`, or as a
+    `data:` URI in vCard 4.0.  They raised an error without an `ENCODING`.
+  * A `vobject.values.Uri` is written as a URI wherever one is allowed, as in
+    `TEL;VALUE=uri:tel:+1-555-0100` (vCard 4.0).  A plain `str` has the
+    property's default type or, where that's binary, is a URL: in vCard 3.0,
+    `card.photo.value = "http://..."` is written as `PHOTO;VALUE=uri:http://...`.
+    A 3.0 `KEY` can't be a URL, so there it's `VALUE=text`.
+  * `IMAGE`, `CONFERENCE`, `LINK` and `SOURCE` get the `VALUE=URI` they need.
+  * Parameters that suit the value are kept, and ones that contradict it are
+    replaced: setting a base64 `PHOTO` to a URL wrote the URL as base64.
+  * The line's own parameters don't change, and values read from a file and
+    not set again are written with the parameters they had.  With
+    `conform=False`, nothing is added.
+* Dates and times set from code get the parameters they need, too.
+  * They can be set as text: `event.dtstart.value = "20260131"` is written as
+    `DTSTART;VALUE=DATE:20260131`, and `"20260131T090000Z"`, `"PT15M"` or an
+    `EXDATE` of `"20260131,20260201"` work as well.  They raised an error.
+  * Behaviour change: a `datetime` without a time zone, set on a property read
+    with one, is written as a floating time.  It kept the old `TZID`.  To keep
+    the time zone, set a `datetime` that has it, or set `tzid_param`.  This
+    includes a `TZID` that vobject has no time zone for, though a value that
+    isn't set keeps it.
+  * A `timedelta` can be set on a `REFRESH-INTERVAL`, and a `datetime` on an
+    alarm's `ACKNOWLEDGED`.
+  * In vCards, a `VALUE` that contradicts a new date is replaced, as when a
+    `BDAY;VALUE=text:circa 1800` is set to a `date`.
+  * Values that can't be written, such as a `timedelta` in a `BDAY`, raise
+    `NativeValueError` instead of being written as Python shows them.
+* Numbers, coordinates and typed values in unknown properties can be set from
+  code, too.
+  * `event.sequence.value = 3` works, as do `PRIORITY`, `PERCENT-COMPLETE` and
+    `REPEAT`.  It raised an error.
+  * `GEO` can be a latitude and longitude: `(1.5, 2.5)` is written as
+    `GEO:1.5;2.5`, or `GEO:geo:1.5,2.5` in vCard 4.0.  So is a
+    `vobject.values.Geo`, whichever version it came from.  Other types raise
+    `NativeValueError`: they were written as Python shows them, as in
+    `GEO:(1.5, 2.5)`.
+  * A `date`, `datetime`, `time`, `bool`, `int` or `float` in an unknown
+    property gets the `VALUE` that says what it is, as in
+    `X-FOO;VALUE=DATE:20270102`, and in iCalendar so does a `timedelta`.  They
+    raised an error, and still do in vCard 2.1, which has no such `VALUE`s.
+  * Reading hasn't changed: `SEQUENCE:3` is still read as `"3"`.
+* Setting a line's `value` also updates its `encoded` and `isNative`, so a
+  `datetime` can be set on a line read with `transform=False`.
+  * Behaviour change: to set a value that's already escaped or encoded, set
+    `encoded = True` after `value`, not before.
+* `ContentLine.duplicate()` keeps `encoded`.
+* A `PHOTO` line's own `serialize()` returns the text, instead of `None`.
 * `vobject.vCard(version="4.0")` creates a vCard 4.0 card.
 * vCard 3.0 and 4.0 `NICKNAME` is a list of nicknames, as RFC 2426 and
   RFC 6350 define it (like `CATEGORIES`): `NICKNAME:Johnny,JQP` reads as
